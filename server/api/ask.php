@@ -72,6 +72,12 @@ if (mb_strlen($character) > 20) {
 // プレビュー版（案内アプリの ?preview=1）からの問い合わせ。答え方は同じだが、記録には残さない。
 $preview = !empty($request['preview']);
 
+// 1回の利用をまとめる番号（端末が毎回ランダムに作る）。評価や次の質問と結び付けるために記録する。
+$session = strtolower(trim((string) ($request['session'] ?? '')));
+if (!preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/', $session)) {
+    $session = '';
+}
+
 // 極端に長い入力は、料金と悪用の両面で止める
 if ($question === '' || mb_strlen($question) > 200) {
     decline('bad_question', 400);
@@ -710,6 +716,7 @@ function write_log(array $config, array $row): void
     if (empty($config['log_path']) || !empty($GLOBALS['preview'])) {
         return;
     }
+    $row['session_id'] = $GLOBALS['session'] ?? '';
     @file_put_contents(
         $config['log_path'],
         json_encode($row, JSON_UNESCAPED_UNICODE) . "\n",

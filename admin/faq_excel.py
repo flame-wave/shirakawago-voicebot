@@ -426,6 +426,34 @@ class FaqBook:
         self._put(ws, header, row, VOICE_COL["rate"], round(float(rate), 2))
         self._put(ws, header, row, VOICE_COL["pitch"], round(float(pitch), 2))
 
+    FEEDBACK_RATE_COL = "評価欄を出す割合"
+
+    def feedback_rates(self) -> dict:
+        """案内所ごとの「評価欄を出す割合」（0〜100）。列が無い・空なら 100（毎回出す）。"""
+        ws, header = self._sheet(LAYOUT_SHEET)
+        out = {}
+        for item in self.layouts():
+            value = self._get(ws, header, item["row"], self.FEEDBACK_RATE_COL)
+            try:
+                out[item["place"]] = max(0, min(100, round(float(value))))
+            except (TypeError, ValueError):
+                out[item["place"]] = 100
+        return out
+
+    def set_feedback_rates(self, rates: dict) -> None:
+        """案内所ごとの「評価欄を出す割合」を書く。列が無ければ見出しを足す。"""
+        ws, header = self._sheet(LAYOUT_SHEET)
+        if ws is None:
+            raise ExcelError(f"「{LAYOUT_SHEET}」シートがありません")
+        if self.FEEDBACK_RATE_COL not in header:
+            col = max(header.values()) + 1
+            ws.cell(1, col, self.FEEDBACK_RATE_COL)
+            header[self.FEEDBACK_RATE_COL] = col
+        for item in self.layouts():
+            if item["place"] in rates:
+                value = max(0, min(100, int(rates[item["place"]])))
+                self._put(ws, header, item["row"], self.FEEDBACK_RATE_COL, value)
+
     def layouts(self) -> list:
         """「画面レイアウト」シートを、編集画面が扱う形で返す。
 

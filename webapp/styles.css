@@ -340,15 +340,30 @@ body {
 .languages   { order: var(--order-languages); }
 /* アンケートは言語の列と同じ場所に出す（出ている間、言語の列は隠す）。
    言語の列を「出さない」にした画面では、いちばん下に出る。 */
-.survey      { order: var(--order-languages, 99); }
-.screen.survey-open > .languages { display: none; }
 
-/* 読み上げの音声のクレジット。画面のいちばん下・右寄せに小さく出す（js/app.js の renderCredit） */
-.voice-credit {
+/* 画面のいちばん下の行。左に「ご意見」ボタン、右にクレジット（js/app.js の renderCredit） */
+.footer-row {
   order: 100;
   flex: none;
-  align-self: flex-end;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   margin: 4px 2px -8px;
+}
+.feedback-button {
+  flex: none;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  background: #fff;
+  color: var(--green-dark);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.voice-credit {
+  margin: 0 0 0 auto;
   color: var(--sub);
   font-size: 11px;
   line-height: 1.3;
@@ -637,68 +652,6 @@ body {
 
 /* AIが作った回答であることの断り書き */
 /* かんたんなアンケート（〇△×）。言語の列と入れ替えて、画面の下に出す */
-.survey {
-  flex: none;
-  margin-top: 12px;
-  min-height: var(--h-languages);
-  padding: 8px 12px 10px;
-  border: 1.5px solid var(--green);
-  border-radius: 12px;
-  background: #fff;
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-  gap: 6px 10px;
-}
-.survey[hidden] { display: none; }
-.survey-q,
-.survey-thanks {
-  margin: 0;
-  font-size: clamp(14px, 2vmin, 24px);
-  font-weight: 700;
-  color: var(--ink);
-}
-.survey-thanks { grid-column: 1 / -1; text-align: center; color: var(--green); }
-.survey-row {
-  grid-column: 1 / -1;
-  display: flex;
-  gap: 8px;
-}
-.survey-vote {
-  flex: 1 1 0;
-  min-width: 0;
-  min-height: clamp(44px, 5.2vmin, 68px);
-  padding: 6px 8px;
-  border: 1.5px solid var(--border);
-  border-radius: 12px;
-  background: #fff;
-  color: var(--text, #222);
-  font: inherit;
-  font-size: clamp(14px, 2.1vmin, 26px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  cursor: pointer;
-}
-.survey-mark { font-size: 1.3em; font-weight: 700; line-height: 1; }
-.survey-good .survey-mark { color: #2C7A3F; }
-.survey-ok .survey-mark { color: #B7791F; }
-.survey-bad .survey-mark { color: #B83A3A; }
-.survey-vote:active { background: var(--pale, #EEF4EA); }
-.survey-skip {
-  grid-row: 1;
-  grid-column: 2;
-  padding: 4px 2px;
-  border: 0;
-  background: none;
-  color: var(--sub);
-  font: inherit;
-  font-size: clamp(12px, 1.7vmin, 20px);
-  text-decoration: underline;
-  cursor: pointer;
-}
-
 .answer-ai {
   margin: 10px 0 0;
   padding-top: 8px;
@@ -706,6 +659,106 @@ body {
   font-size: clamp(12px, calc(var(--font) * 0.53), 20px);
   line-height: 1.5;
   color: var(--sub);
+}
+
+/* 回答ごとの評価（js/feedback.js）。吹き出しのすぐ下、右端をそろえる */
+.feedback {
+  flex: none;
+  align-self: flex-end;
+  max-width: calc(100% - var(--tail));
+  margin: 10px var(--tail) 0 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, .96);
+  color: var(--ink);
+  font-size: clamp(13px, calc(var(--font) * 0.6), 22px);
+  line-height: 1.5;
+}
+.feedback[hidden] { display: none; }
+.feedback p { margin: 0 0 6px; }
+.fb-q { font-weight: 600; color: var(--green-dark); }
+.fb-note { font-size: .85em; color: var(--sub); }
+.fb-thanks { color: var(--green); font-weight: 600; }
+.feedback button {
+  font-family: inherit;
+  font-size: 1em;
+  cursor: pointer;
+}
+/* 👍と👎。指で押しやすい大きさにし、間を広く空ける（押し間違いを防ぐ） */
+.fb-votes {
+  display: flex;
+  justify-content: flex-end;
+  gap: clamp(28px, 5vw, 56px);
+}
+.fb-vote {
+  min-width: clamp(96px, 14vw, 150px);
+  min-height: 48px;
+  padding: 0 18px;
+  border: 1.5px solid var(--border);
+  border-radius: 24px;
+  background: #fff;
+  color: var(--green-dark);
+  font-weight: 600;
+}
+.fb-vote:active { background: var(--pale); }
+.fb-sent { display: flex; align-items: center; gap: 14px; color: var(--sub); }
+.fb-undo, .fb-link {
+  padding: 4px 6px;
+  border: none;
+  background: none;
+  color: var(--green);
+  text-decoration: underline;
+}
+.fb-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+/* 理由は2列に並べる（スマートフォンでも全部が会話領域に収まるように） */
+.fb-reasons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 10px;
+  margin: 4px 0 8px;
+}
+/* 評価欄を開いている間は、吹き出しの方を縮める（評価欄が切れないように。回答は吹き出しの中で流せる） */
+.answer:has(.feedback:not([hidden])) .bubble { min-height: 0; }
+.fb-reason, .fb-mode, .fb-send, .fb-close {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: #fff;
+  color: var(--green-dark);
+}
+.fb-send { background: var(--green); border-color: var(--green); color: #fff; font-weight: 600; }
+.fb-mode.on { background: var(--pale); border-color: var(--green); }
+.fb-close { margin-left: auto; color: var(--sub); }
+.fb-close-top { min-height: 34px; margin-left: auto; }
+
+/* スマートフォンでは評価欄を少し詰める */
+@media (max-width: 600px) {
+  .feedback { padding: 8px 10px; font-size: 13px; }
+  .feedback p { margin-bottom: 4px; }
+  .fb-reason, .fb-mode, .fb-send, .fb-close { min-height: 40px; padding: 0 8px; font-size: 12.5px; }
+  .fb-reasons { gap: 6px; }
+  /* 理由やご意見の欄を開いている間は、回答の吹き出しを隠して欄を広く使う（回答は読み終えたあと） */
+  .answer:has(.feedback:not([hidden]):not([data-state="ask"])) .bubble { display: none; }
+  .feedback:not([data-state="ask"]) { align-self: stretch; max-width: none; }
+  .fb-sent { white-space: nowrap; gap: 8px; }
+}
+.fb-text {
+  display: block;
+  width: 100%;
+  margin: 4px 0;
+  padding: 8px 10px;
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
+  font: inherit;
+  resize: none;
 }
 
 /* 回答がまだ無いときの案内 */
@@ -746,6 +799,15 @@ body {
 .stage:has(.answer-photo-box:not([hidden])) .talk {
   max-height: calc(100% - var(--gutter) * 2 - var(--q-space)
     - var(--talk-drop) - var(--media-h) - 12px);
+}
+
+/* 評価欄（js/feedback.js）。「役に立ちましたか？」の小さい欄は、写真やQRより手前に出して必ず押せるようにする。
+   理由やご意見の欄を開いている間は、写真やQRを隠して吹き出しまわりを元の高さに戻す
+   （欄が写真の上にはみ出して押せなくなるため。写真はもう見たあと）。 */
+.talk { z-index: 3; }
+.stage:has(.feedback:not([hidden]):not([data-state="ask"])) .answer-media { display: none; }
+.stage:has(.feedback:not([hidden]):not([data-state="ask"])) .talk {
+  max-height: calc(100% - var(--gutter) * 2 - var(--q-space) - var(--talk-drop));
 }
 
 .answer-photo {

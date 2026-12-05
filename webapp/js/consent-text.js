@@ -6,7 +6,7 @@
 //
 // いま実際に起きていること（2026-09-30 時点）:
 //   送る     … 質問の内容（文字）／答えられたか／言語／日時／どの案内所か
-//              体験アンケート（〇△×）に答えた場合は、その答え
+//              回答への評価（👍👎）と理由・ご意見（書いた場合）／1回の利用をまとめる番号
 //   送らない … 声そのもの・氏名や連絡先・現在地の座標
 //   ただし   … 音声認識のため、声はブラウザの音声認識サービスへ送られる
 //              （Chromeの場合はGoogle。こちらでは受け取らず、保存もしない）
@@ -25,7 +25,7 @@ export const CONSENT = {
     start: '下のボタンを押して、話しかけてください',
     // スマートフォンで本文の代わりに出す要約（全文は「詳しく見る」で開く）
     summary: [
-      '記録するもの：質問の文字・言語・日時・体験アンケートの答え',
+      '記録するもの：質問の文字・言語・日時・回答への評価とご意見',
       '記録しないもの：お声・お名前・現在地',
       '質問集にない質問は、外部のAIで回答を作ります',
     ],
@@ -40,7 +40,8 @@ export const CONSENT = {
       '質問された内容（文字にしたもの）',
       '答えられたかどうか・選ばれた言語・日時',
       'どちらの案内所で使われたか',
-      '体験アンケート（〇△×）にお答えいただいた場合は、その答え',
+      '回答への評価（👍👎）と理由、お書きいただいたご意見',
+      '1回のご利用の中のやりとりをまとめるための番号（人や端末は特定しません）',
     ],
     keepTitle: '記録しないこと',
     keep: [
@@ -69,7 +70,7 @@ export const CONSENT = {
     start: 'Tap the button below and start talking',
     // スマートフォンで本文の代わりに出す要約（全文は「詳しく見る」で開く）
     summary: [
-      'We record: your question (as text), the language, the date and time, and your survey answers',
+      'We record: your question (as text), the language, the date and time, and your ratings and comments',
       'We do not record: your voice, your name, or your location',
       'Questions not in our list are answered by an external AI service',
     ],
@@ -85,7 +86,8 @@ export const CONSENT = {
       'The content of your question (as text)',
       'Whether it could be answered, the language you chose, and the date and time',
       'Which information centre it was used at',
-      'Your answer to the short experience survey (〇△×), if you give one',
+      'Your rating of each answer (👍👎), the reason, and any comments you write',
+      'A number that links the exchanges within one visit (it does not identify you or the device)',
     ],
     keepTitle: 'What we do not record',
     keep: [
@@ -117,7 +119,7 @@ export const CONSENT = {
     start: '请点击下方按钮，开始提问',
     // スマートフォンで本文の代わりに出す要約（全文は「詳しく見る」で開く）
     summary: [
-      '记录：问题文字、语言、日期时间、体验问卷的回答',
+      '记录：问题文字、语言、日期时间、对回答的评价和意见',
       '不记录：您的声音、姓名、位置',
       '问题集中没有的问题，将由外部AI生成回答',
     ],
@@ -131,7 +133,8 @@ export const CONSENT = {
       '您提问的内容（转换为文字）',
       '是否能够回答、所选语言、日期和时间',
       '在哪个导览处使用',
-      '如您回答体验问卷（〇△×），您的回答',
+      '您对回答的评价（👍👎）、原因及您填写的意见',
+      '用于汇总单次使用中对话的编号（不会识别个人或设备）',
     ],
     keepTitle: '不记录的内容',
     keep: [
@@ -160,7 +163,7 @@ export const CONSENT = {
     start: '아래 버튼을 누르고 말씀해 주세요',
     // スマートフォンで本文の代わりに出す要約（全文は「詳しく見る」で開く）
     summary: [
-      '기록하는 것: 질문 내용(문자), 언어, 일시, 체험 설문 응답',
+      '기록하는 것: 질문 내용(문자), 언어, 일시, 답변 평가와 의견',
       '기록하지 않는 것: 음성, 이름, 현재 위치',
       '질문집에 없는 질문은 외부 AI로 답변을 만듭니다',
     ],
@@ -175,7 +178,8 @@ export const CONSENT = {
       '질문하신 내용（문자로 변환한 것）',
       '답변 가능 여부・선택하신 언어・날짜와 시각',
       '어느 안내소에서 사용되었는지',
-      '체험 설문(〇△×)에 응답하신 경우 그 응답',
+      '답변에 대한 평가(👍👎)와 이유, 적어 주신 의견',
+      '한 번 이용하시는 동안의 대화를 묶기 위한 번호(개인이나 기기는 특정하지 않습니다)',
     ],
     keepTitle: '기록하지 않는 것',
     keep: [
@@ -204,7 +208,7 @@ export const CONSENT = {
     start: 'Pulse el botón de abajo y hable',
     // スマートフォンで本文の代わりに出す要約（全文は「詳しく見る」で開く）
     summary: [
-      'Registramos: su pregunta (en texto), el idioma, la fecha y hora, y sus respuestas a la encuesta',
+      'Registramos: su pregunta (en texto), el idioma, la fecha y hora, y sus valoraciones y comentarios',
       'No registramos: su voz, su nombre ni su ubicación',
       'Las preguntas que no están en nuestra lista se responden con una IA externa',
     ],
@@ -221,7 +225,8 @@ export const CONSENT = {
       'El contenido de su pregunta (convertido en texto)',
       'Si se pudo responder, el idioma elegido, la fecha y la hora',
       'En qué oficina de información se utilizó',
-      'Su respuesta a la breve encuesta de experiencia (〇△×), si la responde',
+      'Su valoración de cada respuesta (👍👎), el motivo y los comentarios que escriba',
+      'Un número que agrupa los intercambios de una misma visita (no le identifica a usted ni al dispositivo)',
     ],
     keepTitle: 'Lo que no registramos',
     keep: [
@@ -252,7 +257,7 @@ export const CONSENT = {
     start: 'Appuyez sur le bouton ci-dessous et parlez',
     // スマートフォンで本文の代わりに出す要約（全文は「詳しく見る」で開く）
     summary: [
-      'Nous enregistrons : votre question (en texte), la langue, la date et l’heure, et vos réponses au sondage',
+      'Nous enregistrons : votre question (en texte), la langue, la date et l’heure, vos avis et remarques',
       'Nous n’enregistrons pas : votre voix, votre nom ni votre position',
       'Les questions absentes de notre liste reçoivent une réponse d’une IA externe',
     ],
@@ -269,7 +274,8 @@ export const CONSENT = {
       'Le contenu de votre question (converti en texte)',
       'Si une réponse a pu être donnée, la langue choisie, la date et l’heure',
       'Le point d’information où le guide a été utilisé',
-      'Votre réponse au court sondage sur l’expérience (〇△×), si vous y répondez',
+      'Votre avis sur chaque réponse (👍👎), la raison et les remarques que vous écrivez',
+      'Un numéro qui regroupe les échanges d’une même visite (il ne vous identifie pas, ni l’appareil)',
     ],
     keepTitle: 'Ce que nous n’enregistrons pas',
     keep: [

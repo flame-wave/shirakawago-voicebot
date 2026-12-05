@@ -94,9 +94,112 @@ def questions_frame(book, items, state_of, place_label, categories):
     return pd.DataFrame(rows)
 
 
+# ---------------------------------------------------------------- 回答ごとの評価とご意見
+FEEDBACK_SOURCE = {"faq": "質問回答集", "ai": "AI", "none": "答えられず", "": ""}
+
+
+def answer_name(r, label_of):
+    """評価の記録が指す回答の名前（質問回答集なら回答の書き出し、AI・答えられずはその旨）"""
+    if r.get("origin") == "button":
+        return "（「ご意見」ボタンから）"
+    if r.get("source") == "faq" and r.get("faq_id"):
+        return label_of(r["faq_id"])
+    return {"ai": "（AIの回答）", "none": "（答えられませんでした）"}.get(str(r.get("source") or ""), "")
+
+
+def feedback_table(rows, key, names=None):
+    """評価の集計表（key ごと）。👍・👎・評価なし・回答率・👍の割合"""
+    groups = {}
+    for r in rows:
+        if r.get("origin") == "button":
+            continue
+        g = str(r.get(key) or "不明")
+        groups.setdefault((names or {}).get(g, g), []).append(r)
+    out = []
+    for g, rs in sorted(groups.items(), key=lambda x: -len(x[1])):
+        s = L.feedback_summary(rs)
+        out.append({"": g, "評価欄を出した": s["shown"], "👍": s["good"], "👎": s["bad"], "評価なし": s["none"],
+                    "回答率": f"{s['response_rate']:.0%}" if s["response_rate"] is not None else "—",
+                    "👍の割合": f"{s['good_rate']:.0%}" if s["good_rate"] is not None else "—"})
+    return pd.DataFrame(out, columns=["", "評価欄を出した", "👍", "👎", "評価なし", "回答率", "👍の割合"])
+
+
+def feedback_by_answer(rows, label_of):
+    """回答ごとの👍👎と、👎の理由の内訳（👎が多い順）"""
+    groups = {}
+    for r in rows:
+        if r.get("origin") == "button":
+            continue
+        fid = r.get("faq_id") if r.get("source") == "faq" else f"({r.get('source') or ''})"
+        groups.setdefault(fid or "(不明)", []).append(r)
+    out = []
+    for fid, rs in groups.items():
+        s = L.feedback_summary(rs)
+        row = {"回答": answer_name(rs[0], label_of), "管理用の名前": fid if not fid.startswith("(") else "",
+               "👍": s["good"], "👎": s["bad"], "評価なし": s["none"],
+               "👎の割合": f"{s['bad'] / (s['good'] + s['bad']):.0%}" if s["good"] + s["bad"] else "—"}
+        for k, name in L.REASONS.items():
+            row[name] = s["reasons"].get(k, 0)
+        out.append(row)
+    out.sort(key=lambda x: (-x["👎"], -x["👍"]))
+    return pd.DataFrame(out, columns=["回答", "管理用の名前", "👍", "👎", "評価なし", "👎の割合",
+                                      *L.REASONS.values()])
+
+
+def feedback_comments(rows, label_of, notes):
+    """ご意見の一覧（新しい順）。原文と日本語訳、直前のやりとり、職員の印"""
+    out = []
+    for r in sorted(rows, key=lambda r: str(r.get("at") or ""), reverse=True):
+        text = str(r.get("comment") or "").strip()
+        if not text:
+            continue
+        n = notes.get(r.get("_id", ""), {})
+        out.append({
+            "日時（日本時間）": _jst(r), "案内所": r.get("client", ""),
+            "言語": LANG_NAMES.get(r.get("lang", ""), r.get("lang", "")),
+            "評価": L.RATINGS.get(str(r.get("rating") or ""), ""),
+            "理由": L.REASONS.get(str(r.get("reason") or ""), ""),
+            "直前の質問": r.get("question", ""), "回答": answer_name(r, label_of),
+            "答え方": FEEDBACK_SOURCE.get(str(r.get("source") or ""), ""),
+            "ご意見（原文）": text, "日本語訳": n.get("ja", "") if r.get("lang") != "ja" else "",
+            "読んだ": "○" if n.get("read") else "", "対応した": "○" if n.get("done") else "",
+        })
+    return pd.DataFrame(out, columns=["日時（日本時間）", "案内所", "言語", "評価", "理由", "直前の質問", "回答",
+                                      "答え方", "ご意見（原文）", "日本語訳", "読んだ", "対応した"])
+
+
+def feedback_records(rows, label_of):
+    """評価の記録そのもの（CSV・Excel の書き出し用）"""
+    return pd.DataFrame(
+        [(_jst(r), r.get("client", ""), r.get("place") or "", LANG_NAMES.get(r.get("lang", ""), r.get("lang", "")),
+          r.get("session_id", ""), "ご意見ボタン" if r.get("origin") == "button" else "回答への評価",
+          r.get("question", ""), r.get("faq_id", ""), FEEDBACK_SOURCE.get(str(r.get("source") or ""), ""),
+          answer_name(r, label_of), L.RATINGS.get(str(r.get("rating") or ""), ""),
+          L.REASONS.get(str(r.get("reason") or ""), ""), r.get("comment", ""))
+         for r in sorted(rows, key=lambda r: str(r.get("at") or ""))],
+        columns=["日時（日本時間）", "案内所", "現在地", "言語", "利用の番号", "種類", "直前の質問", "回答ID",
+                 "答え方", "回答", "評価", "理由", "ご意見"])
+
+
+def feedback_sheets(rows, label_of, notes) -> dict:
+    """レポートに入れる評価のシート"""
+    if not rows:
+        return {}
+    return {
+        "評価（案内所ごと）": feedback_table(rows, "client"),
+        "評価（言語ごと）": feedback_table(rows, "lang", LANG_NAMES),
+        "評価（答え方ごと）": feedback_table(rows, "source", FEEDBACK_SOURCE),
+        "評価（回答ごと）": feedback_by_answer(rows, label_of),
+        "ご意見": feedback_comments(rows, label_of, notes),
+        "評価の記録": feedback_records(rows, label_of),
+    }
+
+
 # ---------------------------------------------------------------- 利用状況のレポート
-def usage_report(rows, ai_rows, survey_rows, label_of, period_name) -> bytes:
-    """利用状況のレポート（Excel）。rows は質問の記録、ai_rows はAIの記録、survey_rows はアンケート。
+def usage_report(rows, ai_rows, survey_rows, label_of, period_name, feedback_rows=None,
+                 notes=None) -> bytes:
+    """利用状況のレポート（Excel）。rows は質問の記録、ai_rows はAIの記録、survey_rows は旧方式のアンケート、
+    feedback_rows は回答ごとの評価とご意見、notes はご意見への印と日本語訳。
 
     label_of(faq_id) は、質問回答集の項目を人が読める名前にする（page_stats._label と同じもの）。
     """
@@ -116,8 +219,18 @@ def usage_report(rows, ai_rows, survey_rows, label_of, period_name) -> bytes:
         ("うち、あいさつなどの会話", talk),
         ("AIが答えた", by.get("ai", 0)),
         ("職員へ回った（答えられなかった）", by.get("none", 0)),
-        ("アンケートの回答数", n_votes),
-    ] + [(f"アンケート {name}", f"{votes[v]} 件（{pct(votes[v], n_votes)}）") for v, name in VOTE_NAMES]
+    ]
+    fb = L.feedback_summary(feedback_rows or [])
+    summary += [
+        ("評価欄を出した回数", fb["shown"]),
+        ("評価が押された割合（回答率）", pct(fb["good"] + fb["bad"], fb["shown"])),
+        ("👍 役に立った", f"{fb['good']} 件（押されたうち {pct(fb['good'], fb['good'] + fb['bad'])}）"),
+        ("👎 役に立たなかった", f"{fb['bad']} 件（押されたうち {pct(fb['bad'], fb['good'] + fb['bad'])}）"),
+        ("ご意見の数", fb["comments"]),
+    ]
+    if n_votes:
+        summary += [("旧方式のアンケートの回答数", n_votes)] + [
+            (f"旧方式のアンケート {name}", f"{votes[v]} 件（{pct(votes[v], n_votes)}）") for v, name in VOTE_NAMES]
     sheets = {"概要": pd.DataFrame(summary, columns=["項目", "値"])}
 
     # 日ごと（案内所ごとの件数）
@@ -177,8 +290,10 @@ def usage_report(rows, ai_rows, survey_rows, label_of, period_name) -> bytes:
             out.append({"": g, **{name: c[v] for v, name in VOTE_NAMES}, "計": total,
                         "〇の割合": pct(c["good"], total)})
         return pd.DataFrame(out, columns=["", *[n for _, n in VOTE_NAMES], "計", "〇の割合"])
-    sheets["アンケート（案内所ごと）"] = survey_table("client")
-    sheets["アンケート（言語ごと）"] = survey_table("lang", LANG_NAMES)
+    sheets.update(feedback_sheets(feedback_rows or [], label_of, notes or {}))
+    if survey_rows:
+        sheets["旧方式のアンケート（案内所ごと）"] = survey_table("client")
+        sheets["旧方式のアンケート（言語ごと）"] = survey_table("lang", LANG_NAMES)
 
     # 記録そのもの（いちばん後ろ）
     sheets["記録"] = pd.DataFrame(

@@ -49,7 +49,11 @@ return [
     // ---- 質問の記録を残す場所（案内端末から送られてくる）
     'question_log_path' => __DIR__ . '/data/question_log.jsonl',
 
-    // ---- アンケート（〇△×）の答えを残す場所（書かなければ data/survey_log.jsonl）
+    // ---- 回答ごとの評価（👍👎）とご意見を残す場所（書かなければ data/feedback_log.jsonl）
+    // ご意見への職員の印と訳は data/feedback_notes.json、送りすぎの見張りは data/feedback_rate.json に置く。
+    'feedback_log_path' => __DIR__ . '/data/feedback_log.jsonl',
+
+    // ---- 旧方式のアンケート（〇△×）の答えを残す場所（書かなければ data/survey_log.jsonl）
     'survey_log_path' => __DIR__ . '/data/survey_log.jsonl',
 
     // ---- 管理画面で最後に反映したコミットを覚える場所（書かなければ data/version.json）

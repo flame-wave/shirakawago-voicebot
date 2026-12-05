@@ -582,7 +582,9 @@ def page_stats():
 
     import page_stats as S
     url, token = log_source()
-    S.render(SimpleNamespace(items=items, log_url=url, log_token=token, add_page=PAGE_ADD))
+    # 評価の画面で、評価欄を出す割合の保存（book・save_book）と、ご意見の訳（engine）に使う
+    S.render(SimpleNamespace(items=items, log_url=url, log_token=token, add_page=PAGE_ADD,
+                             book=book, save_book=save_book, engine=get_engine()))
 
 
 # ---------------------------------------------------------------- 読み上げの声

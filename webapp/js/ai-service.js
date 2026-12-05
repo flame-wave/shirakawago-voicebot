@@ -11,6 +11,7 @@
 
 import { AI_ENDPOINT, AI_TIMEOUT_MS } from './config.js';
 import { isPreview } from './deployment.js';
+import { sessionId } from './session.js';
 
 export class AiService {
   get available() {
@@ -33,7 +34,7 @@ export class AiService {
         headers: { 'Content-Type': 'application/json' },
         // preview: 中継サーバに「記録しないで」と伝える（プレビュー版）
         body: JSON.stringify({ question, lang, place: place ?? '', character: character ?? '',
-                               preview: isPreview }),
+                               preview: isPreview, session: sessionId() }),
         signal: controller.signal,
       });
       if (!res.ok) {

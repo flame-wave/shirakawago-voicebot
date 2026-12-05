@@ -16,6 +16,7 @@
 
 import { LOG_ENDPOINT } from './config.js';
 import { clientId, isPreview } from './deployment.js';
+import { sessionId } from './session.js';
 import { mayRecord } from './consent.js';
 
 const KEY = 'shirakawa_question_log';
@@ -51,6 +52,10 @@ export class QuestionLog {
       fallback: entry.translationFallback,
       voice: entry.voiceMode,
       place: entry.place ?? null,
+      // 1回の利用をまとめる番号（js/session.js）。人や端末は特定しない
+      session_id: sessionId(),
+      // この回答に評価欄（👍👎）を出したか。出した回数に対して押された割合を出すため
+      feedback_shown: entry.feedbackShown ?? null,
     });
     this._append(KEY, line, MAX_ENTRIES);
     // 同意をいただけていない間は送らない。
@@ -61,17 +66,25 @@ export class QuestionLog {
     }
   }
 
-  /// アンケート（〇△×）の答えを送る。質問の記録とは別に数えるので kind: 'survey' を付ける。
-  /// （古い中継サーバは recognized が空の記録を捨てるので、受け口を上げ替える前に送っても害は無い）
+  /// 回答ごとの評価（👍👎）とご意見を送る（js/feedback.js）。質問の記録とは別に数えるので kind: 'feedback'。
+  /// 直前のやりとり（質問文・出た回答・答え方）と、1回の利用の番号を一緒に送る。
   /// この端末の記録（よくある質問の並び順に使う）には入れない。
-  addSurvey(vote, lang, place) {
+  addFeedback(record, place) {
     if (!LOG_ENDPOINT || !mayRecord() || isPreview) return;
     this._append(OUTBOX_KEY, JSON.stringify({
-      at: new Date().toISOString(),
-      kind: 'survey',
-      vote,
-      lang,
+      at: (record.at instanceof Date ? record.at : new Date()).toISOString(),
+      kind: 'feedback',
+      session_id: record.session ?? '',
+      origin: record.origin,
+      lang: record.lang,
       place: place ?? null,
+      question: record.question ?? '',
+      faq_id: record.faqId ?? '',
+      source: record.source ?? '',
+      shown: record.shown === true,
+      rating: record.rating ?? '',
+      reason: record.reason ?? '',
+      comment: record.comment ?? '',
       recognized: '',
     }), MAX_OUTBOX);
     this._sendSoon();

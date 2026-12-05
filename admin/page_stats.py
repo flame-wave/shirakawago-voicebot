@@ -24,7 +24,9 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
+import exports
 import log_stats as L
+import page_feedback
 import ui
 
 LANG_NAMES = {"ja": "日本語", "en": "英語", "zh": "中国語", "ko": "韓国語",
@@ -113,6 +115,8 @@ def render(ctx):
         load_rows(ctx.log_url, ctx.log_token, force=True)
         load_rows(ctx.log_url, ctx.log_token, force=True, kind="ai")
         load_rows(ctx.log_url, ctx.log_token, force=True, kind="survey")
+        load_rows(ctx.log_url, ctx.log_token, force=True, kind="feedback")
+        st.session_state.pop("fb_notes", None)
         st.rerun()
 
     all_rows = load_rows(ctx.log_url, ctx.log_token)
@@ -129,7 +133,7 @@ def render(ctx):
         ui.notice("この期間の記録はまだありません。", kind="info", key="stats-empty")
     else:
         _overview(rows)
-    _survey(ctx, days)
+    page_feedback.render(ctx, days, load_rows, lambda fid: _label(items_by_id, fid, 60), _survey)
     if rows:
         _daily(rows, days)
         _by_place_and_lang(rows)
@@ -151,12 +155,14 @@ def _report_button(ctx, rows, days, period, items_by_id):
     import exports
     ai_rows = L.within(load_rows(ctx.log_url, ctx.log_token, kind="ai"), days)
     survey_rows = L.within(load_rows(ctx.log_url, ctx.log_token, kind="survey"), days)
+    feedback_rows = L.within(load_rows(ctx.log_url, ctx.log_token, kind="feedback"), days)
     report = exports.usage_report(rows, ai_rows, survey_rows,
-                                  lambda fid: _label(items_by_id, fid, 60), PERIODS[period])
+                                  lambda fid: _label(items_by_id, fid, 60), PERIODS[period],
+                                  feedback_rows=feedback_rows, notes=st.session_state.get("fb_notes") or {})
     c1, c2 = st.columns([4, 1.3], vertical_alignment="center")
     c1.caption("選んでいる期間の集計と記録を、1つの Excel にまとめて保存できます"
                "（概要・日ごと・案内所ごと・言語ごと・よく聞かれた質問・答えられなかった質問・"
-               "AIが答えた質問・アンケート・記録）。")
+               "AIが答えた質問・評価（👍👎）とご意見・記録）。")
     c2.download_button("レポートを保存", report, use_container_width=True,
                        file_name=f"利用状況レポート_{PERIODS[period]}_{date.today():%Y%m%d}.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -189,15 +195,14 @@ def _survey(ctx, days):
     import pandas as pd
     ss = st.session_state
     rows = L.within(load_rows(ctx.log_url, ctx.log_token, kind="survey"), days)
-    with ui.card("stats-survey"):
-        st.markdown("#### アンケート（AI観光ガイドの体験はどうでしたか？）")
+    if True:
         if ss.get("log_error_survey"):
             st.markdown(ui.box("アンケートの記録を読めませんでした",
                                escape(ss.log_error_survey[:120]), "warn"), unsafe_allow_html=True)
             return
         if not rows:
             st.markdown(ui.box("この期間の回答はまだありません",
-                               "案内端末は、最初の案内を出し終えたあとに 〇△× で聞きます。", "info"),
+                               "（今は 〇△× では聞いていません）", "info"),
                         unsafe_allow_html=True)
             return
         total = len(rows)
@@ -205,8 +210,7 @@ def _survey(ctx, days):
         cells = [("回答の数", f"{total} 件", "この期間")]
         cells += [(label, f"{count[v]} 件", f"{count[v] / total:.0%}") for v, label in VOTES]
         ui.tiles(cells)
-        st.caption("最初の案内を出し終えたあとに1回だけ聞いています（据え置きの端末は、次の方ごと）。"
-                   "「記録せずに使う」を選んだ方には聞いていません。")
+        st.caption("最初の案内を出し終えたあとに1回だけ聞いていました（据え置きの端末は、次の方ごと）。")
 
         def table(key, names=None):
             groups = {}
@@ -230,7 +234,6 @@ def _survey(ctx, days):
         with b:
             ui.field_label("言語ごと")
             st.dataframe(table("lang", LANG_NAMES), hide_index=True, use_container_width=True)
-    st.write("")
 
 
 def _daily(rows, days):
@@ -487,7 +490,8 @@ def _csv(rows):
     return ("﻿" + buf.getvalue()).encode("utf-8")
 
 
-PICK_KINDS = {"question": "質問の記録", "ai": "AIが答えた記録", "survey": "アンケートの答え"}
+PICK_KINDS = {"question": "質問の記録", "ai": "AIが答えた記録", "feedback": "評価・ご意見",
+              "survey": "旧方式のアンケート"}
 PICK_LIMIT = 300   # 一度に並べる件数（多すぎると画面が重くなる）
 
 
@@ -500,6 +504,10 @@ def _pick_text(kind, r):
         return f"{r.get('question', '')} → {answer[:60]}{'…' if len(answer) > 60 else ''}{result}"
     if kind == "survey":
         return dict(VOTES).get(str(r.get("vote") or ""), str(r.get("vote") or ""))
+    if kind == "feedback":
+        parts = [L.RATINGS.get(str(r.get("rating") or ""), ""), L.REASONS.get(str(r.get("reason") or ""), ""),
+                 str(r.get("comment") or ""), f"（{r.get('question')}）" if r.get("question") else "（ご意見ボタン）"]
+        return "　".join(p for p in parts if p)
     source = L.SOURCES.get(str(r.get("source") or "none"), "")
     return f"{r.get('recognized', '')}（{source}）" if source else str(r.get("recognized", ""))
 
@@ -576,6 +584,12 @@ def _housekeeping(ctx, all_rows):
     with ui.card("stats-clear"):
         st.markdown("#### 記録の控えと削除")
         st.caption("本番を始める前に、試しの頃の記録を消せます。消す前に控えを保存しておけます。")
+        fb_all = load_rows(ctx.log_url, ctx.log_token, kind="feedback")
+        st.download_button(
+            f"評価とご意見の控えを保存する（{len(fb_all)} 件・CSV）",
+            data=("\ufeff" + exports.feedback_records(fb_all, lambda fid: fid).to_csv(index=False)).encode("utf-8"),
+            file_name=f"評価とご意見_{date.today():%Y%m%d}.csv", mime="text/csv",
+            disabled=not fb_all, key="stats_fb_csv")
         st.download_button(
             f"記録の控えを保存する（{len(all_rows)} 件・Excel で開けます）",
             data=_csv(all_rows), file_name=f"利用状況_{date.today():%Y%m%d}.csv",
@@ -605,7 +619,7 @@ def _housekeeping(ctx, all_rows):
             f"消える記録：{target} 件" + ("（すべて）" if mode == "all" else f"（{before:%Y年%m月%d日} より前）"),
             "消した記録は元に戻せません。消したあとは、それより前の時刻の記録が"
             "案内端末から届いても受け取りません（端末を1台ずつ回って消さなくて大丈夫です）。"
-            "AIの記録も同じように消えます。", "warn"), unsafe_allow_html=True)
+            "AIの記録、評価とご意見も同じように消えます。", "warn"), unsafe_allow_html=True)
         ui.field_label("確かめのため「消す」と入力してください")
         typed = st.text_input("確かめ", key="stats_clear_confirm", placeholder="消す",
                               label_visibility="collapsed")

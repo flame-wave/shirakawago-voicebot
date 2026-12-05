@@ -103,8 +103,18 @@ function clean(array $entry, string $client): ?array
         'source' => $source,
         'category' => mb_substr(trim((string) ($entry['category'] ?? '')), 0, 40),
         'voice' => mb_substr(trim((string) ($entry['voice'] ?? '')), 0, 20),
+        'session_id' => clean_session($entry['session_id'] ?? ''),
+        // 評価欄（👍👎）を出したか。true / false / null（古い端末・会話など）
+        'feedback_shown' => is_bool($entry['feedback_shown'] ?? null) ? $entry['feedback_shown'] : null,
         'received' => date('c'),
     ];
+}
+
+/// 1回の利用をまとめる番号（端末が毎回ランダムに作る）。形が違えば空にする。
+function clean_session($value): string
+{
+    $id = strtolower(trim((string) $value));
+    return preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/', $id) ? $id : '';
 }
 
 // 管理画面で記録を消したときの境目。これより前の時刻の記録は受け取らない。
@@ -113,7 +123,7 @@ function clean(array $entry, string $client): ?array
 $sincePath = $config['log_since_path'] ?? (__DIR__ . '/data/log_since.txt');
 $since = is_file($sincePath) ? strtotime(trim((string) file_get_contents($sincePath))) : false;
 
-/// アンケート（〇△×）の答え。質問の記録とは別のファイルに書く。
+/// アンケート（〇△×）の答え（旧方式。今の案内アプリは送らないが、古い端末から届いた分は受け取る）。
 function clean_survey(array $entry, string $client): ?array
 {
     $vote = (string) ($entry['vote'] ?? '');
@@ -134,10 +144,111 @@ function clean_survey(array $entry, string $client): ?array
     ];
 }
 
+/// 回答ごとの評価（👍👎）とご意見。質問の記録とは別のファイルに書く（js/feedback.js）。
+const FEEDBACK_REASONS = ['different', 'insufficient', 'wrong', 'unclear'];
+/// ご意見の長さの上限（端末側と同じ）
+const COMMENT_MAX = 200;
+/// 同じ利用（セッション）から、この秒数の間に受け取るご意見の数の上限
+const COMMENT_WINDOW = 60;
+const COMMENT_LIMIT = 3;
+
+function clean_feedback(array $entry, string $client): ?array
+{
+    $rating = (string) ($entry['rating'] ?? '');
+    if (!in_array($rating, ['good', 'bad', ''], true)) {
+        return null;
+    }
+    $reason = (string) ($entry['reason'] ?? '');
+    if (!in_array($reason, FEEDBACK_REASONS, true) || $rating !== 'bad') {
+        $reason = '';
+    }
+    $source = (string) ($entry['source'] ?? '');
+    if (!in_array($source, ['faq', 'ai', 'none'], true)) {
+        $source = '';
+    }
+    $origin = ($entry['origin'] ?? '') === 'button' ? 'button' : 'answer';
+    $comment = trim(preg_replace('/\s+/u', ' ', (string) ($entry['comment'] ?? '')));
+    $comment = mb_substr($comment, 0, COMMENT_MAX);
+    // 「ご意見」ボタンから来て、ご意見が空のものは記録しない
+    if ($origin === 'button' && $comment === '') {
+        return null;
+    }
+    $at = (string) ($entry['at'] ?? '');
+    if ($at === '' || strtotime($at) === false) {
+        $at = date('c');
+    }
+    return [
+        'at' => $at,
+        'client' => $client,
+        'place' => mb_substr(trim((string) ($entry['place'] ?? '')), 0, 40),
+        'lang' => mb_substr(preg_replace('/[^a-zA-Z]/', '', (string) ($entry['lang'] ?? '')), 0, 8),
+        'session_id' => clean_session($entry['session_id'] ?? ''),
+        'origin' => $origin,
+        'question' => mb_substr(trim((string) ($entry['question'] ?? '')), 0, 200),
+        'faq_id' => mb_substr(trim((string) ($entry['faq_id'] ?? '')), 0, 60),
+        'source' => $source,
+        'shown' => ($entry['shown'] ?? false) === true,
+        'rating' => $rating,
+        'reason' => $reason,
+        'comment' => $comment,
+        'received' => date('c'),
+    ];
+}
+
+/// ご意見の送りすぎを止める。同じ利用から短い間に何件も来たら、ご意見の文だけ捨てる
+/// （評価そのものは残す）。いたずらで記録が埋まらないようにするため。
+function limit_comment(array $config, array $row): array
+{
+    if ($row['comment'] === '') {
+        return $row;
+    }
+    $path = $config['feedback_rate_path'] ?? (__DIR__ . '/data/feedback_rate.json');
+    $key = $row['session_id'] !== '' ? $row['session_id'] : ('client:' . $row['client']);
+    $now = time();
+    $fp = @fopen($path, 'c+');
+    if ($fp === false || !flock($fp, LOCK_EX)) {
+        return $row;   // 数えられないときは止めない（ご意見を失う方が困る）
+    }
+    $seen = json_decode((string) stream_get_contents($fp), true);
+    $seen = is_array($seen) ? $seen : [];
+    // 古い分は捨てる
+    foreach ($seen as $k => $times) {
+        $seen[$k] = array_values(array_filter((array) $times, fn($t) => $now - (int) $t < COMMENT_WINDOW));
+        if ($seen[$k] === []) {
+            unset($seen[$k]);
+        }
+    }
+    if (count($seen[$key] ?? []) >= COMMENT_LIMIT) {
+        $row['comment'] = '';
+        $row['comment_dropped'] = true;
+    } else {
+        $seen[$key][] = $now;
+    }
+    ftruncate($fp, 0);
+    rewind($fp);
+    fwrite($fp, json_encode($seen));
+    fflush($fp);
+    flock($fp, LOCK_UN);
+    fclose($fp);
+    return $row;
+}
+
 $lines = [];
 $surveys = [];
+$feedbacks = [];
 foreach (array_slice($request['entries'], 0, MAX_ENTRIES) as $entry) {
     if (!is_array($entry)) {
+        continue;
+    }
+    if (($entry['kind'] ?? '') === 'feedback') {
+        $row = clean_feedback($entry, $client);
+        if ($row !== null && !($since !== false && strtotime($row['at']) < $since)) {
+            $row = limit_comment($config, $row);
+            // 「ご意見」ボタンからの分で、送りすぎで文を捨てたものは、行ごと残さない
+            if (!($row['origin'] === 'button' && $row['comment'] === '')) {
+                $feedbacks[] = json_encode($row, JSON_UNESCAPED_UNICODE);
+            }
+        }
         continue;
     }
     if (($entry['kind'] ?? '') === 'survey') {
@@ -164,8 +275,15 @@ if ($surveys !== []) {
     }
 }
 
+if ($feedbacks !== []) {
+    $feedbackPath = $config['feedback_log_path'] ?? (__DIR__ . '/data/feedback_log.jsonl');
+    if (@file_put_contents($feedbackPath, implode("\n", $feedbacks) . "\n", FILE_APPEND | LOCK_EX) === false) {
+        refuse('cannot_write', 500);
+    }
+}
+
 if ($lines === []) {
-    respond(['ok' => true, 'saved' => count($surveys)]);
+    respond(['ok' => true, 'saved' => count($surveys) + count($feedbacks)]);
 }
 
 $path = $config['question_log_path'] ?? (__DIR__ . '/data/question_log.jsonl');
@@ -179,4 +297,4 @@ if ($written === false) {
     refuse('cannot_write', 500);
 }
 
-respond(['ok' => true, 'saved' => count($lines) + count($surveys)]);
+respond(['ok' => true, 'saved' => count($lines) + count($surveys) + count($feedbacks)]);

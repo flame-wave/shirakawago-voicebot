@@ -404,6 +404,8 @@ def ask_text(engine, prompt: str, max_tokens: int = 400) -> str:
     """短い返事を文字で受け取る。設定が無ければ RuntimeError。"""
     if not engine:
         raise RuntimeError("AIの設定がされていません")
+    if engine["kind"] == "fake":   # 試し用（本物のキーが無い状態で画面の流れを確かめる）
+        return "（試しの訳）" + prompt.rsplit("\n", 1)[-1][:80]
     if engine["kind"] == "claude":
         import anthropic
         client = anthropic.Anthropic(api_key=engine["api_key"])

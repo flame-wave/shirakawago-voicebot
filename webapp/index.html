@@ -62,6 +62,9 @@
             <p class="answer-ai" hidden></p>
           </div>
         </div>
+        <!-- 回答ごとの評価（👍👎）とご意見。吹き出しのすぐ下に出す（js/feedback.js）。
+             話すボタン・言語ボタンから離しておく（押し間違いを防ぐため）。 -->
+        <div class="feedback" id="feedback" hidden></div>
       </div>
     </div>
 
@@ -101,14 +104,14 @@
   <!-- 言語切り替え（ボタンのすぐ下に置き、迷わないようにする） -->
   <nav class="languages" id="languages"></nav>
 
-  <!-- かんたんなアンケート（〇△×）。最初の案内のあとに1回だけ、言語の列と入れ替えて出す。
-       答えの領域を狭めないよう、いつも同じ場所・同じ大きさの言語の列を使う。 -->
-  <div class="survey" id="survey" hidden></div>
-
   <!-- クレジット（絵の作者・読み上げの音声）。js/app.js の renderCredit。
        音声（VOICEVOX の利用規約で表記が必要）は、用意した音声を使う日本語のときだけ出す。
        いちばん下に1行ぶんの場所をとるので、ボタンや吹き出しには重ならない。 -->
-  <p class="voice-credit" id="voiceCredit" hidden></p>
+  <div class="footer-row">
+    <!-- いつでもご意見を書けるボタン（記録に同意した方だけ） -->
+    <button class="feedback-button" id="feedbackButton" type="button" hidden></button>
+    <p class="voice-credit" id="voiceCredit" hidden></p>
+  </div>
 </main>
 
 <!-- 写真の拡大（案内図などは小さいままだと読めないため） -->

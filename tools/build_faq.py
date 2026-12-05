@@ -529,6 +529,9 @@ def read_layouts(book) -> list:
                 "off": clock(row, "消灯の時刻"),
                 "on": clock(row, "点灯の時刻"),
             },
+            # 回答のあとに評価欄（👍👎）を出す割合（0〜100%）。空なら100（毎回出す）。
+            # webapp/js/app.js の feedbackRate が使う。
+            "feedback": ratio(row, "評価欄を出す割合", 100.0, 0.0, 100.0),
         })
     return out
 

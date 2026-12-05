@@ -24,10 +24,11 @@ import { QuestionLog, logStats } from './question-log.js';
 import { SetupScreen } from './setup-screen.js';
 import { TunePanel } from './tune-panel.js';
 import { ConsentScreen, mayRecord } from './consent.js';
-import { SurveyView } from './survey.js';
+import { FeedbackView } from './feedback.js';
 import { AttractMode } from './attract.js';
 import { NightMode, isNight } from './night.js';
-import { fixedPlace, isKiosk, isPreview, showSetup, showTune } from './deployment.js';
+import { startSession, endSession, sessionId } from './session.js';
+import { fixedPlace, isKiosk, isPreview, showSetup, showTune, VISITOR } from './deployment.js';
 
 // --- 部品（差し替え可能な単位） ---
 const speech = new SpeechService(); // 音声認識
@@ -37,14 +38,14 @@ const voice = new VoiceService(); // 読み上げ（音声ファイル／ブラ�
 const ai = new AiService(); // 質問回答集で答えられないときの補助
 const places = new PlaceService(); // いまどの案内所の近くにいるか
 const log = new QuestionLog(); // 質問の記録
-// かんたんなアンケート（〇△×）。答えは質問の記録とは別に送る
-const survey = new SurveyView(document.getElementById('survey'));
-survey.onVote = (vote) => log.addSurvey(vote, state.lang, state.place);
+// 回答ごとの評価（👍👎）とご意見。評価は質問の記録とは別に送る（js/feedback.js）
+const feedback = new FeedbackView(document.getElementById('feedback'));
 
 const el = {
   dataSource: document.getElementById('dataSource'),
   dataVersion: document.getElementById('dataVersion'),
   voiceCredit: document.getElementById('voiceCredit'),
+  feedbackButton: document.getElementById('feedbackButton'),
   dataStatus: document.getElementById('dataStatus'),
   questionBubble: document.getElementById('questionBubble'),
   talkButton: document.getElementById('talkButton'),
@@ -145,6 +146,7 @@ function render() {
   el.dataSource.textContent = state.dataSource;
   el.dataVersion.textContent = state.dataVersion;
   renderCredit();
+  renderFeedbackButton();
 
   // 聞き取った質問（観光客側の発話）
   const hasQuestion = state.recognized !== '';
@@ -469,7 +471,8 @@ async function changeLanguage(lang) {
   renderPlacePill(); // 表示をその言語にする
   renderCharacterPill();
   renderMuteButton();
-  survey.setLanguage(lang);
+  feedback.close();   // 言語を変えたら、前の回答への評価欄は閉じる
+  feedback.setLanguage(lang);
   buildChips(); // その言語の言い方に入れ替える
   render();
   console.info('言語を切り替え:', LABEL[lang]);
@@ -482,6 +485,12 @@ async function toggleListening() {
     speech.stop();
     return;
   }
+  // ご意見を声で入れている途中なら、それを止めるだけにする
+  if (speechFor) {
+    speech.stop();
+    return;
+  }
+  feedback.close();
   if (!speech.available) return;
 
   await voice.stop(); // 読み上げ中なら止めて質問を優先する
@@ -499,6 +508,7 @@ async function toggleListening() {
 
 /// 認識した質問をFAQ検索にかけ、表示と読み上げを行う
 async function handleQuestion(question) {
+  feedback.close();   // 前の回答への評価欄は閉じる（押さなかった分も「評価なし」で記録する）
   state.listening = false;
 
   // 何も聞き取れていない場合は、案内も記録もせずに待機に戻す
@@ -534,6 +544,7 @@ async function handleQuestion(question) {
   character.setState(CharacterState.talking);
   render();
 
+  const shown = offerFeedback({ question, faqId: faq.id, source: 'faq' }, localized.text);
   // 音声ファイルがあればそれを、無ければブラウザ音声で読み上げる
   const mode = await voice.speak(faq, state.lang, localized);
   const note = localized.isFallback ? ' (日本語で代替)' : '';
@@ -549,15 +560,8 @@ async function handleQuestion(question) {
     voiceMode: mode,
     place: state.place,
     source: 'faq',
+    feedbackShown: shown,
   });
-  askSurvey();
-}
-
-/// 案内を1つ終えたあとに、アンケートを出す（その方にまだ聞いていなければ）。
-/// 「記録せずに使う」を選んだ方には出さない（答えを記録できないため）。
-/// あいさつなどの会話のあとには出さない（まだ案内を受けていないため）。
-function askSurvey() {
-  if (mayRecord()) survey.ask(state.lang);
 }
 
 /// 「こんにちは」「ありがとう」などへの返事。答えたら true。
@@ -622,6 +626,9 @@ async function answerWithoutFaq(question) {
     character.setState(CharacterState.talking);
     render();
 
+    // 雑談の返事には評価欄を出さない（案内ではないため）
+    const shown = result.talk ? null
+      : offerFeedback({ question, faqId: '', source: 'ai' }, result.answer);
     const mode = await voice.speakText(result.answer);
     console.info('AIが回答（根拠）:', result.sources.join(', ') || (result.talk ? '雑談' : 'なし'));
     log.add({
@@ -635,8 +642,8 @@ async function answerWithoutFaq(question) {
       voiceMode: mode,
       place: state.place,
       source: result.talk ? 'faq' : 'ai',
+      feedbackShown: shown,
     });
-    if (!result.talk) askSurvey();
     return;
   }
 
@@ -650,6 +657,7 @@ async function answerWithoutFaq(question) {
   character.setState(CharacterState.talking);
   render();
 
+  const shown = offerFeedback({ question, faqId: '', source: 'none' }, fallback);
   // 画面が見えない方にも伝わるよう、この案内も読み上げる
   const mode = await voice.speakText(fallback);
   // 答えられなかった質問こそ、FAQ拡充の材料になる
@@ -663,24 +671,102 @@ async function answerWithoutFaq(question) {
     voiceMode: mode,
     place: state.place,
     source: 'none',
+    feedbackShown: shown,
   });
-  askSurvey();
+}
+
+// ---------------------------------------------------------------- 回答ごとの評価
+/// 声の聞き取り結果の行き先。ご意見を声で入れている間だけ入る（ふだんは質問へ）
+let speechFor = null;
+
+/// 読み上げが終わるのを待つ人たち（voice.onComplete で呼ぶ）
+let speechWaiters = [];
+function speechDone() {
+  const waiting = speechWaiters;
+  speechWaiters = [];
+  for (const done of waiting) done();
+}
+
+/// 読み上げが終わったら解ける約束を作る。読み上げを始める「前」に呼ぶ
+/// （音を消しているときなどは、読み上げを始めたその場で終わりの合図が来るため）。
+/// 合図が来ないときも、文の長さに応じた時間で解ける。
+function whenSpoken(text) {
+  return new Promise((resolve) => {
+    speechWaiters.push(resolve);
+    setTimeout(resolve, Math.min(30000, 4000 + String(text ?? '').length * 150));
+  });
+}
+
+/// この端末で評価欄を出す割合（0〜100）。管理画面の「画面レイアウト」で案内所ごとに決める
+function feedbackRate() {
+  const where = isKiosk ? fixedPlace : VISITOR;
+  const layout = (faqService.layouts ?? []).find((l) => l.place === where);
+  const rate = Number(layout?.feedback);
+  return Number.isFinite(rate) ? Math.max(0, Math.min(100, rate)) : 100;
+}
+
+/// 回答に評価欄を出すかを決め、出すなら読み上げが終わってから出す。出すなら true。
+/// 「記録せずに使う」を選んだ方には出さない（押しても記録されないので、誤解を招くため）。
+function offerFeedback(ctx, text) {
+  if (!mayRecord()) return null;
+  const shown = Math.random() * 100 < feedbackRate();
+  if (!shown) return false;
+  feedback.setLanguage(state.lang);
+  feedback.offer({ ...ctx, session: sessionId() });
+  const offered = feedback.ctx;
+  whenSpoken(text).then(() => {
+    if (feedback.ctx === offered) feedback.show();
+  });
+  return true;
+}
+
+function wireFeedback() {
+  feedback.onSend = (record) => log.addFeedback(record, state.place);
+  feedback.onThanks = (lang) => {
+    character.setState(CharacterState.talking);
+    voice.speakText(uiString('fbThanks', lang));
+  };
+  feedback.onListen = (handlers) => {
+    if (!speech.available) return;
+    speechFor = handlers;
+    voice.stop();
+    speech.start(state.lang);
+  };
+  feedback.onStopListen = () => {
+    if (speechFor) speech.stop();
+  };
+  el.feedbackButton?.addEventListener('click', () => {
+    feedback.setLanguage(state.lang);
+    feedback.openComment(sessionId());
+  });
+}
+
+/// 「ご意見」ボタンは、記録に同意した方だけに出す
+function renderFeedbackButton() {
+  if (!el.feedbackButton) return;
+  el.feedbackButton.hidden = !mayRecord();
+  el.feedbackButton.textContent = uiString('fbButton', state.lang);
 }
 
 function wireSpeech() {
   speech.onPartial = (text) => {
+    if (speechFor) { speechFor.partial(text); return; }
     state.recognized = text;
     render();
   };
   speech.onStop = () => {
+    // ご意見の聞き取りでは、行き先は残しておく（このあと聞き取った文が届くため。onResult で外す）
+    if (speechFor) { speechFor.stop(); return; }
     // 無音が続いて自動終了した場合も、ボタンの表示を戻す
     state.listening = false;
     render();
   };
   speech.onResult = (text) => {
+    if (speechFor) { const h = speechFor; speechFor = null; h.final(text); return; }
     handleQuestion(text);
   };
   speech.onError = (kind) => {
+    if (speechFor) { const h = speechFor; speechFor = null; h.stop(); return; }
     state.listening = false;
     character.setState(CharacterState.idle);
     state.answer = uiString(kind === 'denied' ? 'micDenied' : 'speechUnavailable', state.lang);
@@ -789,7 +875,11 @@ async function init() {
   render();
 
   // 読み上げ終了で待機表情に戻す
-  voice.onComplete = () => character.setState(CharacterState.idle);
+  voice.onComplete = () => {
+    character.setState(CharacterState.idle);
+    speechDone();
+  };
+  wireFeedback();
   await voice.init();
 
   // 1. まずローカル（キャッシュ→同梱）を読む。通信を待たずにすぐ使える。
@@ -893,6 +983,9 @@ function wireConsent() {
     consentScreen.ask(lang, () => {
       // 断られた場合もここへ来る（案内はそのまま使える）
       touch();
+      // 同意いただけたら、この方の利用をまとめる番号を作る（記録しない方には作らない）
+      if (mayRecord()) startSession();
+      else endSession();
       // 観光客の端末は、ここで現在地をたずねる（近くの案内所の答えを出すため）。
       // 以前は上の「📍 現在地を選ぶ」を押したときだけたずねていたが、押す方がほとんどおらず、
       // 案内所ごとの答え（ロッカー・ATMなど）が出ていなかった。
@@ -943,6 +1036,7 @@ function wireConsent() {
 /// 同意画面ではなく、ふだんの案内画面のまま受け答えの実演を流す。
 /// 何ができるかが見て分かり、触れたときに初めて同意画面を出す。
 function startAttract() {
+  endSession();           // 前の方の利用はここで終わり
   if (night.on) return;   // 夜間は真っ黒のまま
   if (consentScreen.open) consentScreen.close();
   speech.stop(true);
@@ -965,7 +1059,12 @@ function nightHours() {
 function checkNight() {
   if (!isKiosk || showSetup) return;
   const hours = nightHours();
-  const dark = isNight(hours);
+  // プレビュー版（?preview=1）は、時間外でも確かめられるよう消さない。
+  // 夜の画面そのものを見たいときは &night=1 を付ける（時刻に関係なく真っ黒にする）。
+  const forced = new URLSearchParams(window.location.search).get('night') === '1';
+  const dark = isPreview
+    ? forced
+    : isNight(hours);
   if (dark && !night.on) {
     attract.stop();
     if (consentScreen.open) consentScreen.close();
@@ -973,8 +1072,8 @@ function checkNight() {
     voice.stop();
     resetForNextVisitor();
     // 夜に触れたときの一言は、日本語と英語で出す（待ち受けで流れていた言語に左右されないように）
-    night.enter('ja', hours.on);
-    console.info(`夜間：画面を消しました（${hours.on} に点けます）`);
+    night.enter('ja', hours?.on ?? '');
+    console.info(`夜間：画面を消しました（${hours?.on ?? ''} に点けます）`);
   } else if (!dark && night.on) {
     night.leave();
     startAttract();
@@ -1114,7 +1213,7 @@ function writeStore(key, value) {
 /// 次の方のために、画面を最初の状態へ戻す。
 /// 前の方の質問と回答が残っていると、その方の質問が他人に見えてしまう。
 function resetForNextVisitor() {
-  survey.reset();   // 次の方にも、アンケートを聞けるようにする
+  feedback.close();   // 前の方の評価欄を閉じて送る
   state.recognized = '';
   state.answer = '';
   state.photo = '';
@@ -1156,7 +1255,8 @@ function startLogSending() {
   send();
   setInterval(send, LOG_FLUSH_INTERVAL_MS);
   // 閉じる直前にも送っておく（観光客の端末は見終わるとすぐ閉じられる）
-  window.addEventListener('pagehide', () => log.flush());
+  // 閉じる前に、開いている評価欄の分も送る
+  window.addEventListener('pagehide', () => { feedback.close(); log.flush(); });
 }
 
 // 画面の向きが変わったときに背景を描き直す（ResizeObserver で拾えない場合の保険）

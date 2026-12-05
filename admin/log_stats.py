@@ -26,6 +26,15 @@ CLIENTS = ["バスターミナル", "であいの館", "観光客"]
 CLIENT_COLORS = {"バスターミナル": "#2a78d6", "であいの館": "#eb6834", "観光客": "#1baf7a"}
 OTHER_COLOR = "#8A9A88"
 
+# 回答ごとの評価（js/feedback.js）
+RATINGS = {"good": "👍 役に立った", "bad": "👎 役に立たなかった", "": "評価なし"}
+REASONS = {
+    "different": "聞きたいことと違う",
+    "insufficient": "情報が足りない",
+    "wrong": "間違っている",
+    "unclear": "分かりにくい",
+}
+
 # 回答できた経路
 SOURCES = {
     "faq": "質問回答集",
@@ -70,6 +79,48 @@ def clear(url, token, before=None, timeout=30):
     if not data.get("ok"):
         raise RuntimeError(f"記録を消せませんでした（{data.get('reason', '理由不明')}）")
     return data
+
+
+def fetch_notes(url, token, timeout=30) -> dict:
+    """ご意見への職員の印（読んだ・対応した）と日本語訳。{記録の _id: {read, done, ja}}"""
+    res = requests.get(url, params={"token": token, "kind": "notes"}, timeout=timeout)
+    if res.status_code != 200:
+        raise RuntimeError(f"ご意見の印を読み出せませんでした（{res.status_code}）")
+    try:
+        data = json.loads(res.content.decode("utf-8") or "{}")
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_note(url, token, note_id, timeout=30, **fields):
+    """ご意見1件に印や訳を付ける。fields は read / done / ja のうち変えるものだけ。"""
+    body = {"token": token, "action": "note", "id": note_id, **fields}
+    res = requests.post(url, json=body, timeout=timeout)
+    if res.status_code != 200 or not res.json().get("ok"):
+        raise RuntimeError(f"ご意見の印を保存できませんでした（{res.status_code}）。"
+                           "中継サーバの logs.php を新しいものに上げ直してください。")
+
+
+def feedback_summary(rows) -> dict:
+    """評価の集計。評価欄を出した回数、押された割合（回答率）、👍👎の数と割合。
+
+    rows は評価の記録（kind=feedback）。「ご意見」ボタンからのもの（origin=button）は
+    回答への評価ではないので、出した回数・回答率には数えない。
+    """
+    answers = [r for r in rows if r.get("origin") != "button"]
+    good = sum(1 for r in answers if r.get("rating") == "good")
+    bad = sum(1 for r in answers if r.get("rating") == "bad")
+    shown = len(answers)
+    rated = good + bad
+    return {
+        "shown": shown, "good": good, "bad": bad, "none": shown - rated,
+        "response_rate": rated / shown if shown else None,
+        "good_rate": good / rated if rated else None,
+        "comments": sum(1 for r in rows if str(r.get("comment") or "").strip()),
+        "reasons": Counter(str(r.get("reason")) for r in answers if r.get("rating") == "bad"
+                           and r.get("reason")),
+    }
 
 
 def delete(url, token, kind, ids, timeout=30):
