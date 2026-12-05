@@ -16,6 +16,7 @@ Androidアプリ（Flutter）と同じ画面・同じ判定を、ブラウザだ
 | `js/speech-service.js` | 音声認識（Web Speech API） | `speech_to_text` パッケージ |
 | `js/voice-service.js` | 読み上げ（音声ファイル → 無ければブラウザ音声） | `lib/voice_service.dart` |
 | `js/answer-view.js` | 回答表示（字幕・写真・QRコード） | `lib/answer_view.dart` |
+| `js/fit-text.js` | 長い回答・質問を吹き出しに収める | （新規） |
 | `js/character.js` | キャラクター表情の表示 | `lib/character_view.dart` |
 | `js/background.js` | 背景の集落を描く | `lib/background_view.dart` |
 | `js/app-language.js` | 対応言語の定義と画面文言（← 言語追加はここから） | `lib/app_language.dart` |

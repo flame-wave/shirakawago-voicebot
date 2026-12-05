@@ -28,6 +28,7 @@
 | `webapp/js/speech-service.js` | 音声認識（ブラウザのWeb Speech API） |
 | `webapp/js/voice-service.js` | 読み上げ（音声ファイル → 無ければブラウザ音声） |
 | `webapp/js/answer-view.js` | 回答表示の部品（字幕・写真・QRコード） |
+| `webapp/js/fit-text.js` | 長い回答・質問を吹き出しに収める（入らないときだけ文字を小さくする） |
 | `webapp/js/character.js` | キャラクター表情の表示部品 |
 | `webapp/js/background.js` | 背景（合掌造りの集落）の描画 |
 | `webapp/js/app-language.js` | 対応言語の定義と画面文言（← 言語追加はここから） |

@@ -20,6 +20,7 @@ import { talkKind, talkReply } from './talk.js';
 import { loadImage, retryRemote } from './assets.js';
 import { LayoutView } from './layout.js';
 import { AnswerView } from './answer-view.js';
+import { TextFitter } from './fit-text.js';
 import { QuestionLog, logStats } from './question-log.js';
 import { SetupScreen } from './setup-screen.js';
 import { TunePanel } from './tune-panel.js';
@@ -79,6 +80,8 @@ const character = new CharacterView(
 const layout = new LayoutView(
   document.querySelector('.screen'), document.getElementById('stage'));
 const answerView = new AnswerView(document.getElementById('answer'));
+// 長い回答・長い質問を吹き出しに収める（入らないときだけ文字を小さくする）
+const fitter = new TextFitter(document.querySelector('.stage'));
 const setupScreen = new SetupScreen(document.getElementById('setupScreen'), log, voice);
 const consentScreen = new ConsentScreen(document.getElementById('consentScreen'));
 const attract = new AttractMode(document.getElementById('attract'));
@@ -164,6 +167,7 @@ function render() {
     isAi: state.isAi,
     placeholder: uiString('prompt', state.lang),
   });
+  fitter.schedule();
 
   el.talkButton.textContent = state.listening
     ? uiString('listening', state.lang)
