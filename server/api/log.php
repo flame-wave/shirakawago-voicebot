@@ -213,7 +213,9 @@ function limit_comment(array $config, array $row): array
     $seen = is_array($seen) ? $seen : [];
     // 古い分は捨てる
     foreach ($seen as $k => $times) {
-        $seen[$k] = array_values(array_filter((array) $times, fn($t) => $now - (int) $t < COMMENT_WINDOW));
+        $seen[$k] = array_values(array_filter((array) $times, function ($t) use ($now) {
+            return $now - (int) $t < COMMENT_WINDOW;
+        }));
         if ($seen[$k] === []) {
             unset($seen[$k]);
         }

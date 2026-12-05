@@ -163,6 +163,13 @@ export class QuestionLog {
         console.info('質問記録を送れませんでした（後でやり直します）:', res.status);
         return false;
       }
+      // 中継サーバが壊れていると、エラーの文が「成功（200）」で返ることがある。
+      // 受け取ったという返事（ok: true）が無ければ、控えを消さずに後でやり直す。
+      const reply = await res.json().catch(() => null);
+      if (!reply || reply.ok !== true) {
+        console.info('質問記録を受け取ってもらえませんでした（後でやり直します）:', reply?.reason ?? 'not_json');
+        return false;
+      }
     } catch (e) {
       console.info('質問記録を送れませんでした（後でやり直します）:', e?.name ?? e);
       return false;
