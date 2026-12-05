@@ -68,6 +68,15 @@ def render(ctx, days, load_rows, label_of, old_survey):
         st.caption("回答のあとに「この回答は役に立ちましたか？」と聞いています（あいさつ・雑談には聞きません）。"
                    "「記録せずに使う」を選んだ方には聞いていません。")
 
+        if getattr(ctx, "public", False):
+            # 閲覧だけのとき：数の集計だけ（ご意見の文・設定は出さない）
+            tabs = st.tabs(["集計", "回答ごと"])
+            with tabs[0]:
+                _summary_tab(rows)
+            with tabs[1]:
+                _by_answer_tab(ctx, rows, label_of)
+            st.write("")
+            return
         tabs = st.tabs(["集計", "回答ごと", "ご意見", "設定", "旧方式の評価（〇△×）"])
         with tabs[0]:
             _summary_tab(rows)
@@ -117,7 +126,7 @@ def _by_answer_tab(ctx, rows, label_of):
                "👎が多いものは、言い方の追加や回答の見直しの候補です。")
 
     editable = [fid for fid in table["管理用の名前"].tolist() if fid]
-    if editable:
+    if editable and not getattr(ctx, "public", False):
         c1, c2 = st.columns([4, 1.4], vertical_alignment="bottom")
         pick = c1.selectbox("回答を直す", editable, key="fb_edit_pick",
                             format_func=lambda fid: f"{label_of(fid)}（{fid}）")

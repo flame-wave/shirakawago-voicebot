@@ -195,9 +195,39 @@ def feedback_sheets(rows, label_of, notes) -> dict:
     }
 
 
+# ---------------------------------------------------------------- 次の質問の傾向
+def key_name(key, label_of):
+    """log_stats.question_key の鍵を人が読める名前にする。"""
+    key = str(key)
+    if key == L.HIDDEN_KEY:
+        return "（回答集に無い質問）"
+    return f"「{key[5:]}」" if key.startswith("text:") else label_of(key)
+
+
+def next_frame(rows, label_of, top=3, hide_text=False):
+    """前の質問ごとに、次によく聞かれた質問（上位 top 件）。hide_text は log_stats.next_questions と同じ。"""
+    res = L.next_questions(rows, hide_text=hide_text)
+    out = []
+    for k1, total, nexts in L.next_table(res, top):
+        row = {"前の質問": key_name(k1, label_of), "管理用の名前": "" if k1.startswith("text:") else k1,
+               "聞かれた回数": res["asked"][k1], "続けて次の質問があった": total}
+        for i in range(top):
+            if i < len(nexts):
+                k2, n, share = nexts[i]
+                row[f"次の質問{i + 1}"] = key_name(k2, label_of)
+                row[f"回数{i + 1}"] = f"{n} 回（{share:.0%}）"
+            else:
+                row[f"次の質問{i + 1}"] = row[f"回数{i + 1}"] = ""
+        out.append(row)
+    cols = ["前の質問", "管理用の名前", "聞かれた回数", "続けて次の質問があった"]
+    for i in range(top):
+        cols += [f"次の質問{i + 1}", f"回数{i + 1}"]
+    return pd.DataFrame(out, columns=cols)
+
+
 # ---------------------------------------------------------------- 利用状況のレポート
 def usage_report(rows, ai_rows, survey_rows, label_of, period_name, feedback_rows=None,
-                 notes=None) -> bytes:
+                 notes=None, interest=None) -> bytes:
     """利用状況のレポート（Excel）。rows は質問の記録、ai_rows はAIの記録、survey_rows は旧方式のアンケート、
     feedback_rows は回答ごとの評価とご意見、notes はご意見への印と日本語訳。
 
@@ -290,6 +320,11 @@ def usage_report(rows, ai_rows, survey_rows, label_of, period_name, feedback_row
             out.append({"": g, **{name: c[v] for v, name in VOTE_NAMES}, "計": total,
                         "〇の割合": pct(c["good"], total)})
         return pd.DataFrame(out, columns=["", *[n for _, n in VOTE_NAMES], "計", "〇の割合"])
+    nxt = next_frame(rows, label_of)
+    if len(nxt):
+        sheets["次に聞かれた質問"] = nxt
+    if interest is not None and len(interest):
+        sheets["関心（分類ごと）"] = interest
     sheets.update(feedback_sheets(feedback_rows or [], label_of, notes or {}))
     if survey_rows:
         sheets["旧方式のアンケート（案内所ごと）"] = survey_table("client")
@@ -303,3 +338,55 @@ def usage_report(rows, ai_rows, survey_rows, label_of, period_name, feedback_row
          for r in sorted(rows, key=lambda r: str(r.get("at") or ""))],
         columns=["日時（日本時間）", "端末", "現在地", "言語", "聞かれた言葉", "答え方", "答えた質問"])
     return to_excel(sheets)
+
+
+# ---------------------------------------------------------------- 閲覧だけの画面の書き出し
+def public_sheets(rows, feedback_rows, label_of, period_name, interest=None) -> dict:
+    """集計した数だけのシート。観光客が話した言葉・AIとのやりとり・ご意見の文・利用の番号は入れない。"""
+    s = L.summarize(rows)
+    by = s["by_source"]
+    talk = sum(1 for r in rows if str(r.get("faq_id") or "").startswith("talk:"))
+    fb = L.feedback_summary(feedback_rows)
+    pct = lambda n, d: f"{n / d:.0%}" if d else "—"
+    summary = [
+        ("期間", period_name),
+        ("作成した日時", datetime.now(JST).strftime("%Y-%m-%d %H:%M")),
+        ("質問の総数", s["total"]),
+        ("その場で答えられた割合", pct(s["answered"], s["total"])),
+        ("質問回答集で答えた（会話を含む）", by.get("faq", 0)),
+        ("うち、あいさつなどの会話", talk),
+        ("AIが答えた", by.get("ai", 0)),
+        ("職員へ回った（答えられなかった）", by.get("none", 0)),
+        ("評価欄を出した回数", fb["shown"]),
+        ("評価が押された割合（回答率）", pct(fb["good"] + fb["bad"], fb["shown"])),
+        ("👍の割合（押されたうち）", pct(fb["good"], fb["good"] + fb["bad"])),
+    ]
+    sheets = {"概要": pd.DataFrame(summary, columns=["項目", "値"])}
+    clients = L.clients_in(rows)
+    days = {}
+    for r in rows:
+        at = L._when(r)
+        if at is not None:
+            days.setdefault(at.astimezone(JST).strftime("%Y-%m-%d"), Counter())[str(r.get("client") or "不明")] += 1
+    sheets["日ごと"] = pd.DataFrame([{"日付": d, **{c: days[d][c] for c in clients}, "計": sum(days[d].values())}
+                                   for d in sorted(days)], columns=["日付", *clients, "計"])
+    sheets["案内所ごと"] = pd.DataFrame([
+        {"案内所": c, "質問の数": v["total"], "その場で答えられた割合": pct(v["answered"], v["total"]),
+         "AIが答えた": v["by_source"].get("ai", 0), "職員へ回った": v["by_source"].get("none", 0)}
+        for c, v in L.by_client(rows).items()])
+    sheets["言語ごと"] = pd.DataFrame(
+        sorted(([LANG_NAMES.get(k, k), n] for k, n in s["by_lang"].items()), key=lambda x: -x[1]),
+        columns=["言語", "質問の数"])
+    sheets["よく聞かれた質問"] = pd.DataFrame(
+        [(i + 1, label_of(fid), n) for i, (fid, n) in enumerate(s["top_faq"]) if not fid.startswith("talk:")],
+        columns=["順位", "答えた内容", "回数"])
+    nxt = next_frame(rows, label_of, hide_text=True)
+    if len(nxt):
+        sheets["次に聞かれた質問"] = nxt.drop(columns=["管理用の名前"])
+    if interest is not None and len(interest):
+        sheets["関心（分類ごと）"] = interest
+    if feedback_rows:
+        sheets["評価（案内所ごと）"] = feedback_table(feedback_rows, "client")
+        sheets["評価（言語ごと）"] = feedback_table(feedback_rows, "lang", LANG_NAMES)
+        sheets["評価（回答ごと）"] = feedback_by_answer(feedback_rows, label_of).drop(columns=["管理用の名前"])
+    return sheets

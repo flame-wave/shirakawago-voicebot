@@ -111,25 +111,45 @@ def get_json_store():
 
 # ---------------------------------------------------------------- 合言葉
 def check_password():
+    """合言葉の確認。合言葉なしで「閲覧だけ」で入ることもできる（VIEWER を True にする）。
+
+    閲覧だけのときは、利用状況（数の集計だけ）と登録されている質問（読むだけ）しか出さない。
+    直す・消す・反映する・AIに頼むボタンは出さず、観光客が話した言葉やご意見の文も出さない。
+    URL に ?view=1 を付けて開くと、はじめから閲覧だけで入る（一般の方に配るとき用）。
+    """
     expected = secret("app", "password")
+    ss = st.session_state
+    if ss.get("ok"):
+        return True
+    if st.query_params.get("view") == "1":
+        ss["viewer"] = True
+    if ss.get("viewer"):
+        return True
     if not expected:
         return True  # 設定していなければ確認しない（手元で試すとき用）
-    if st.session_state.get("ok"):
-        return True
     st.title("白川郷 音声案内　管理画面")
     with st.form("login"):
         pw = st.text_input("合言葉", type="password")
         if st.form_submit_button("入る"):
             if pw == expected:
-                st.session_state["ok"] = True
+                ss["ok"] = True
+                ss.pop("viewer", None)
                 st.rerun()
             else:
                 st.error("合言葉が違います")
+    st.write("")
+    st.caption("合言葉が無くても、利用状況（数の集計）と登録されている質問を見られます。直すことはできません。")
+    if st.button("閲覧だけで見る（合言葉なし）"):
+        ss["viewer"] = True
+        st.rerun()
     return False
 
 
 if not check_password():
     st.stop()
+
+# 閲覧だけで入っているか（合言葉で入ったときは False）
+VIEWER = bool(st.session_state.get("viewer")) and not st.session_state.get("ok")
 
 store = get_store()
 engine = get_engine()
@@ -159,7 +179,10 @@ def save_book(apply_changes, message):
     """保存直前にもう一度読み直してから書き込む。
 
     Excel側や他の人の編集を上書きしてしまわないようにするため。
+    閲覧だけのときは、どこから呼ばれても書き込まない（念のための守り）。
     """
+    if VIEWER:
+        raise PermissionError("閲覧だけのときは保存できません")
     raw, sha = store.load()
     fresh = X.FaqBook(raw)
     apply_changes(fresh)
@@ -525,15 +548,26 @@ def page_add():
     ))
 
 
+# ---------------------------------------------------------------- 使い方
+def page_guide():
+    """使い方（中身は page_guide.py）。閲覧だけのときは見方だけ。"""
+    from types import SimpleNamespace
+
+    import page_guide as G
+    G.render(SimpleNamespace(pages=PAGE_REFS, public=VIEWER))
+
+
 # ---------------------------------------------------------------- 一覧
 def page_list():
     """登録されている質問の一覧（中身は page_list.py）。"""
     from types import SimpleNamespace
 
     import page_list as L_page
+    url, token = log_source()
     L_page.render(SimpleNamespace(
         book=book, items=items, done=done, save_book=save_book,
-        unpublished=unpublished, add_page=PAGE_ADD,
+        unpublished=unpublished, add_page=PAGE_ADD, log_url=url, log_token=token,
+        public=VIEWER,
     ))
 
 
@@ -584,7 +618,8 @@ def page_stats():
     url, token = log_source()
     # 評価の画面で、評価欄を出す割合の保存（book・save_book）と、ご意見の訳（engine）に使う
     S.render(SimpleNamespace(items=items, log_url=url, log_token=token, add_page=PAGE_ADD,
-                             book=book, save_book=save_book, engine=get_engine()))
+                             book=book, save_book=save_book, engine=None if VIEWER else get_engine(),
+                             public=VIEWER))
 
 
 # ---------------------------------------------------------------- 読み上げの声
@@ -930,13 +965,14 @@ PAGE_SCREEN = st.Page(page_screen, title="画面・キャラクター・声", ic
 PAGE_LOCAL = st.Page(page_local, title="現地の情報", icon=":material/map:", url_path="local")
 PAGE_PUBLISH = st.Page(page_publish, title="案内アプリへ反映する", icon=":material/publish:")
 PAGE_STATS = st.Page(page_stats, title="利用状況", icon=":material/bar_chart:")
+PAGE_GUIDE = st.Page(page_guide, title="使い方", icon=":material/help:", url_path="guide")
 
 PAGE_REFS = {"home": PAGE_HOME, "add": PAGE_ADD, "list": PAGE_LIST, "bulk": PAGE_BULK,
              "screen": PAGE_SCREEN, "local": PAGE_LOCAL, "publish": PAGE_PUBLISH,
-             "stats": PAGE_STATS}
+             "stats": PAGE_STATS, "guide": PAGE_GUIDE}
 
 PAGES = {
-    "": [PAGE_HOME],
+    "": [PAGE_HOME, PAGE_GUIDE],
     "質問と回答": [PAGE_ADD, PAGE_LIST, PAGE_BULK],
     "案内の設定": [PAGE_SCREEN, PAGE_LOCAL],
     "運用": [PAGE_PUBLISH, PAGE_STATS],
@@ -944,6 +980,22 @@ PAGES = {
 
 # expanded=True にしないと、画面の数が多いとき後ろが
 # 「View 3 more」に畳まれて、「案内アプリへ反映する」が見えなくなる。
+if VIEWER:
+    # 閲覧だけ：見るための2つの画面だけ（ほかの画面のURLを開いても出てこない）
+    nav = st.navigation({"閲覧だけ": [st.Page(page_stats, title="利用状況", icon=":material/bar_chart:",
+                                             default=True),
+                                     PAGE_LIST,
+                                     st.Page(page_guide, title="見方", icon=":material/help:",
+                                             url_path="guide")]}, expanded=True)
+    with st.sidebar:
+        st.caption("閲覧だけで見ています。数の集計と、登録されている質問を見られます（直すことはできません）。")
+        if st.button("合言葉を入れて入り直す", use_container_width=True):
+            st.session_state.pop("viewer", None)
+            st.query_params.pop("view", None)
+            st.rerun()
+    nav.run()
+    st.stop()
+
 nav = st.navigation(PAGES, expanded=True)
 
 # 「案内アプリへ反映する」の横に、まだ反映していない件数を出す。

@@ -260,3 +260,98 @@ def only_here(rows, client):
         else:
             elsewhere.add(text)
     return [(t, n) for t, n in here.most_common(30) if t not in elsewhere]
+
+
+# ---------------------------------------------------------------- 次の質問の傾向
+# 同じ方の利用（session_id が同じ）の中で、続けて聞かれた質問の組を数える。
+# 利用の番号は 2026-12 から付け始めたので、それより前の記録は数に入らない。
+NEXT_GAP_MINUTES = 10   # これより間が空いたら、続けての質問とは見なさない
+
+
+def question_key(row):
+    """質問を見分ける鍵。質問回答集で答えたものは回答ID、それ以外は聞かれた言葉。
+
+    あいさつなどの会話（talk:…）と、言葉の無い記録は None（数えない）。
+    """
+    fid = str(row.get("faq_id") or "")
+    if fid.startswith("talk:"):
+        return None
+    if fid and str(row.get("source") or "faq") == "faq":
+        return fid
+    text = str(row.get("recognized") or "").strip()
+    return f"text:{text}" if text else None
+
+
+def sessions(rows):
+    """利用の番号ごとに、質問を時刻順に並べる。{番号: [記録, …]}（番号の無い記録は除く）"""
+    out = {}
+    for r in rows:
+        sid = str(r.get("session_id") or "")
+        if sid and _when(r) is not None:
+            out.setdefault(sid, []).append(r)
+    for rs in out.values():
+        rs.sort(key=_when)
+    return out
+
+
+HIDDEN_KEY = "text:"   # 伏せたときの鍵（回答集に無い質問をまとめて1つにする）
+
+
+def next_questions(rows, gap_minutes=NEXT_GAP_MINUTES, hide_text=False):
+    """ある質問の次に何が聞かれたか。
+
+    戻り値:
+      pairs   Counter{(前の鍵, 次の鍵): 回数}（同じ質問の聞き直しは除く）
+      after   Counter{前の鍵: 次の質問があった回数}
+      asked   Counter{鍵: 聞かれた回数}（番号の付いた記録の中で）
+      first   Counter{鍵: 利用の最初に聞かれた回数}
+      repeats Counter{鍵: 続けて同じ質問を聞き直された回数}（答えが伝わらなかった目安）
+      n_sessions / n_multi  質問のあった利用の数 / 2問以上聞いた利用の数
+      n_questions           番号の付いた質問の数
+    hide_text=True なら、回答集に無い質問（観光客の言葉）を1つの鍵 HIDDEN_KEY にまとめる
+    （閲覧だけの画面で、言葉そのものを出さないため）。
+    """
+    pairs, after, asked, first, repeats = Counter(), Counter(), Counter(), Counter(), Counter()
+    n_sessions = n_multi = n_questions = 0
+    limit = gap_minutes * 60
+    for rs in sessions(rows).values():
+        keyed = [(r, question_key(r)) for r in rs]
+        if hide_text:
+            keyed = [(r, HIDDEN_KEY if k and k.startswith("text:") else k) for r, k in keyed]
+        keyed = [(r, k) for r, k in keyed if k]
+        if not keyed:
+            continue
+        n_sessions += 1
+        n_questions += len(keyed)
+        if len(keyed) >= 2:
+            n_multi += 1
+        first[keyed[0][1]] += 1
+        for _, k in keyed:
+            asked[k] += 1
+        for (r1, k1), (r2, k2) in zip(keyed, keyed[1:]):
+            if (_when(r2) - _when(r1)).total_seconds() > limit:
+                continue
+            if k1 == k2:
+                repeats[k1] += 1
+                continue
+            pairs[(k1, k2)] += 1
+            after[k1] += 1
+    return {"pairs": pairs, "after": after, "asked": asked, "first": first, "repeats": repeats,
+            "n_sessions": n_sessions, "n_multi": n_multi, "n_questions": n_questions}
+
+
+def next_table(result, top=3):
+    """前の質問ごとに、次に聞かれた質問の上位。[(前の鍵, 次があった回数, [(次の鍵, 回数, 割合), …]), …]
+
+    次の質問があった回数の多い順。
+    """
+    by_from = {}
+    for (k1, k2), n in result["pairs"].items():
+        by_from.setdefault(k1, []).append((k2, n))
+    out = []
+    for k1, nexts in by_from.items():
+        total = result["after"][k1]
+        nexts.sort(key=lambda x: (-x[1], x[0]))
+        out.append((k1, total, [(k2, n, n / total) for k2, n in nexts[:top]]))
+    out.sort(key=lambda x: (-x[1], x[0]))
+    return out

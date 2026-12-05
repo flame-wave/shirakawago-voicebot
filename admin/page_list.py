@@ -23,7 +23,8 @@ PER_PAGE = 25
 # 表の列の幅（見出しと各行で同じ比にしないと、列がずれる）
 WIDTHS = [3.6, 1.4, 1.2, 1.9, 0.7, 1.1, 1.8]
 HEADS = ["項目名", "設置場所", "分類", "状態", "翻訳", "最終更新", ""]
-SORTS = ["最終更新が新しい順", "登録した順", "設置場所ごと", "分類ごと"]
+AUTO_SORT = "自動化しやすい順"
+SORTS = ["最終更新が新しい順", "登録した順", "設置場所ごと", "分類ごと", AUTO_SORT]
 STATES = ["すべて", "案内中", "期間外", "案内に出さない"]
 
 
@@ -59,6 +60,7 @@ def _updated(value):
 def render(ctx):
     ss = st.session_state
     book, items, done = ctx.book, ctx.items, ctx.done
+    public = getattr(ctx, "public", False)   # 閲覧だけ（直す・外すのボタンを出さない）
     today = date.today().isoformat()
 
     places = sorted({i["place"] or COMMON for i in items} - {COMMON})
@@ -66,7 +68,8 @@ def render(ctx):
     pending = {c.get("id") for c in (ctx.unpublished() or []) if c.get("id")}
 
     ui.page_header("登録されている質問",
-                   "項目名を押すと、その質問を開いて直せます。")
+                   "案内端末が答えられる質問と回答の一覧です。" if public
+                   else "項目名を押すと、その質問を開いて直せます。")
 
     # ---- 知らせ（案内から外した・戻したあと）
     flash = ss.pop("l_flash", None)
@@ -80,7 +83,7 @@ def render(ctx):
         ui.badge(f"未反映 {len(pending & {i['id'] for i in items})} 件", "warn")
         if pending else "",
     ]), unsafe_allow_html=True)
-    if c2.button("＋ 質問を追加する", type="primary", use_container_width=True):
+    if not public and c2.button("＋ 質問を追加する", type="primary", use_container_width=True):
         st.switch_page(ctx.add_page)
 
     # ---- 絞り込み
@@ -148,6 +151,10 @@ def render(ctx):
         keys = list(VALID_CATEGORIES)
         shown.sort(key=lambda x: (keys.index(x[1]["category"])
                                   if x[1]["category"] in keys else 99, x[0]))
+    scores = {}
+    if sort == AUTO_SORT:
+        scores = _auto_scores(ctx, items, done)
+        shown.sort(key=lambda x: (-scores.get(x[1]["id"], (0,))[0], x[0]))
 
     # 絞り込みを変えたら1ページ目に戻す
     sig = (word, place, cat, state, sort, lack, unpub)
@@ -158,7 +165,9 @@ def render(ctx):
     part = shown[ss.l_page * PER_PAGE:(ss.l_page + 1) * PER_PAGE]
 
     st.caption(f"{len(items)} 件のうち {len(shown)} 件を表示しています。")
-    _downloads(ctx, [it for _, it, _ in shown], n_places, today)
+    if sort == AUTO_SORT:
+        _auto_note(ctx, public)
+    _downloads(ctx, [it for _, it, _ in shown], n_places, today, public)
     if not shown:
         ui.notice("当てはまる質問がありません。絞り込みを変えてください。", kind="info",
                   key="l-empty")
@@ -175,13 +184,18 @@ def render(ctx):
             st_name, st_text, st_kind = _state(it, today)
             with ui.keyed_box(f"ui-trow-{fid}"):
                 c = st.columns(WIDTHS, vertical_alignment="center")
-                # 項目名を押すと「修正」で開く
-                if c[0].button(_head(it["answer"]), key=f"l_open_{fid}", type="tertiary",
-                               help="押すと、この質問を開いて直せます"):
+                # 項目名を押すと「修正」で開く（閲覧だけのときは、回答の全文を開いて読む）
+                if public:
+                    with c[0].expander(_head(it["answer"])):
+                        st.markdown(escape(it["answer"]).replace("\n", "<br>"), unsafe_allow_html=True)
+                elif c[0].button(_head(it["answer"]), key=f"l_open_{fid}", type="tertiary",
+                                 help="押すと、この質問を開いて直せます"):
                     st.switch_page(ctx.add_page, query_params={"id": fid})
                 qs = "　".join(" ＋ ".join(q.split()) for q in it["questions"][:3])
                 c[0].markdown(f'<div class="ui-tsub">{escape(qs)}</div>',
                               unsafe_allow_html=True)
+                if fid in scores:
+                    c[0].markdown(_score_line(*scores[fid]), unsafe_allow_html=True)
                 c[1].markdown(f'<div class="ui-tcell">{escape(_place_label(it["place"], n_places))}</div>',
                               unsafe_allow_html=True)
                 c[2].markdown(f'<div class="ui-tcell">{escape(VALID_CATEGORIES.get(it["category"], "その他"))}</div>',
@@ -195,7 +209,8 @@ def render(ctx):
                               f'{n_tr}/{len(T.LANGS)}</div>', unsafe_allow_html=True)
                 c[5].markdown(f'<div class="ui-tcell sub">{_updated(it["updated"])}</div>',
                               unsafe_allow_html=True)
-                _action(ctx, c[6], it, st_name)
+                if not public:
+                    _action(ctx, c[6], it, st_name)
 
     # ---- ページ送り
     if pages > 1:
@@ -210,7 +225,7 @@ def render(ctx):
             st.rerun()
 
 
-def _downloads(ctx, shown, n_places, today):
+def _downloads(ctx, shown, n_places, today, public=False):
     """表示している質問を、Excel・CSVで保存する（会議の資料・確かめ用）。
 
     絞り込みをしていればその分だけ、していなければすべてを書き出す。
@@ -235,7 +250,7 @@ def _downloads(ctx, shown, n_places, today):
                            file_name=f"質問の一覧_{stamp}.csv", mime="text/csv",
                            use_container_width=True)
         raw = st.session_state.get("raw")
-        if raw:
+        if raw and not public:   # Excel そのものには職員用のメモも入っているので、閲覧だけのときは出さない
             c3.download_button("質問回答集をそのまま保存", raw, file_name="faq_master.xlsx",
                                help="管理画面が編集している Excel（すべてのシート）をそのまま保存します",
                                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -269,3 +284,62 @@ def _action(ctx, col, item, state_name):
                 st.session_state.l_flash = (f"「{name}」を案内に戻しました。"
                                             "案内端末に出すには「案内アプリへ反映する」を押してください。")
                 st.rerun()
+
+
+# ---------------------------------------------------------------- 自動化しやすい順
+def _logs(ctx):
+    """利用状況の記録（質問と評価）。読めなければ空。"""
+    if not getattr(ctx, "log_url", None) or not getattr(ctx, "log_token", None):
+        return [], []
+    import page_stats
+    rows = page_stats.load_rows(ctx.log_url, ctx.log_token)
+    fb = page_stats.load_rows(ctx.log_url, ctx.log_token, kind="feedback")
+    return rows, fb
+
+
+def _auto_scores(ctx, items, done):
+    import automation
+    rows, fb = _logs(ctx)
+    n = len(T.LANGS)
+    return automation.ranking(items, lambda fid: len(done.get(fid, set()) & set(T.LANGS)) / n, rows, fb)
+
+
+def _score_line(total, d):
+    good = f"👍{d['good'] / (d['good'] + d['bad']):.0%}" if d["good"] + d["bad"] else "評価まだ"
+    kind = "ok" if total >= 70 else "info" if total >= 45 else "mute"
+    return (f'<div class="ui-tsub" style="white-space:normal">{ui.badge(f"自動化しやすさ {total}点", kind)}　'
+            f'聞かれた {d["asked"]} 回・{good}・訳 {d["langs"]:.0%}'
+            f'{"・答えが長め" if d["short"] < 0.5 else ""}{"・時期で変わる" if d["stable"] < 1 else ""}</div>')
+
+
+def _auto_note(ctx, public=False):
+    """点数の付け方と、回答集に足す候補（候補は観光客の言葉そのものなので、閲覧だけのときは出さない）。"""
+    import automation
+    rows, _ = _logs(ctx)
+    with st.expander("「自動化しやすい順」の点数の付け方"):
+        st.markdown("\n".join([
+            "よく聞かれて、決まった答えで足りる質問ほど点数が高くなります（100点満点）。",
+            "",
+            "- **よく聞かれる**（40点）：利用状況の記録で、聞かれた回数が多いほど高い",
+            "- **役に立っている**（25点）：👍の割合。評価が少ないうちは真ん中に寄せます",
+            "- **訳がそろっている**（15点）：6言語のうち訳がある割合",
+            "- **答えが短い**（10点）：120字までは満点、長いほど低い",
+            "- **答えが変わりにくい**（10点）：季節・催し・緊急の分類や、案内の期間があるものは低め",
+            "",
+            "点数の低い、よく聞かれる質問は、訳を足したり答えを短くしたりすると、案内端末だけで答えやすくなります。",
+        ]))
+    cands = [] if public else automation.candidates(rows)
+    if not cands:
+        return
+    with st.expander(f"回答集に足すと自動で答えられる候補（{len(cands)} 件）", expanded=False):
+        st.caption("AIが答えた質問と、答えられなかった質問を、多い順に並べています。"
+                   "回答集に入れると、AIを待たずに決まった答えをすぐ返せます。")
+        for i, (text, n, sources, places) in enumerate(cands):
+            how = "・".join(f"{name} {sources[k]}回" for k, name in (("ai", "AIが答えた"), ("none", "答えられず"))
+                           if sources.get(k))
+            a, b = st.columns([5, 1.6], vertical_alignment="center")
+            a.markdown(f'<div class="ui-tcell"><b>{escape(text)}</b>　{n} 回</div>'
+                       f'<div class="ui-tsub">{escape(how)}　{escape("・".join(sorted(places)))}</div>',
+                       unsafe_allow_html=True)
+            if b.button("回答集に足す", key=f"l_cand_{i}", use_container_width=True):
+                st.switch_page(ctx.add_page, query_params={"q": text})

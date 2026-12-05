@@ -27,6 +27,7 @@ import streamlit as st
 import exports
 import log_stats as L
 import page_feedback
+import page_interest
 import ui
 
 LANG_NAMES = {"ja": "日本語", "en": "英語", "zh": "中国語", "ko": "韓国語",
@@ -91,9 +92,15 @@ def _color(client):
 
 def render(ctx):
     ss = st.session_state
-    ui.page_header("利用状況",
-                   "案内端末で何が聞かれたかを、案内所ごとに見ます。"
-                   "案内端末の画面からは見られないようにしてあります。")
+    public = getattr(ctx, "public", False)
+    if public:
+        ui.page_header("利用状況",
+                       "案内端末がどれくらい使われ、何が聞かれているかを、数でまとめたものです。"
+                       "観光客が話した言葉やご意見の文は、ここには出しません。")
+    else:
+        ui.page_header("利用状況",
+                       "案内端末で何が聞かれたかを、案内所ごとに見ます。"
+                       "案内端末の画面からは見られないようにしてあります。")
 
     if not ctx.log_url or not ctx.log_token:
         ui.notice("記録の読み出し先が、まだ設定されていません。"
@@ -127,7 +134,10 @@ def render(ctx):
     days = None if period == "all" else int(period)
     rows = L.within(all_rows, days)
     items_by_id = {i["id"]: i for i in ctx.items}
-    _report_button(ctx, rows, days, period, items_by_id)
+    if public:
+        _public_data(ctx, rows, days, period, items_by_id)
+    else:
+        _report_button(ctx, rows, days, period, items_by_id)
 
     if not rows:
         ui.notice("この期間の記録はまだありません。", kind="info", key="stats-empty")
@@ -138,12 +148,16 @@ def render(ctx):
         _daily(rows, days)
         _by_place_and_lang(rows)
         _top(ctx, rows, items_by_id)
-        _unmatched(ctx, rows)
-        _ai_answers(ctx, days)
-        _only_here(rows)
+        _next(ctx, rows, items_by_id)
+        page_interest.render(ctx, rows, items_by_id)
+        if not public:
+            _unmatched(ctx, rows)
+            _ai_answers(ctx, days)
+            _only_here(rows)
 
-    st.write("")
-    _housekeeping(ctx, all_rows)
+    if not public:
+        st.write("")
+        _housekeeping(ctx, all_rows)
 
 
 def _report_button(ctx, rows, days, period, items_by_id):
@@ -156,13 +170,16 @@ def _report_button(ctx, rows, days, period, items_by_id):
     ai_rows = L.within(load_rows(ctx.log_url, ctx.log_token, kind="ai"), days)
     survey_rows = L.within(load_rows(ctx.log_url, ctx.log_token, kind="survey"), days)
     feedback_rows = L.within(load_rows(ctx.log_url, ctx.log_token, kind="feedback"), days)
+    interest = page_interest.interest_frame(page_interest.topic_rows(
+        rows, items_by_id, st.session_state.get("interest_topics") or {}))
     report = exports.usage_report(rows, ai_rows, survey_rows,
                                   lambda fid: _label(items_by_id, fid, 60), PERIODS[period],
-                                  feedback_rows=feedback_rows, notes=st.session_state.get("fb_notes") or {})
+                                  feedback_rows=feedback_rows, notes=st.session_state.get("fb_notes") or {},
+                                  interest=interest)
     c1, c2 = st.columns([4, 1.3], vertical_alignment="center")
     c1.caption("選んでいる期間の集計と記録を、1つの Excel にまとめて保存できます"
                "（概要・日ごと・案内所ごと・言語ごと・よく聞かれた質問・答えられなかった質問・"
-               "AIが答えた質問・評価（👍👎）とご意見・記録）。")
+               "AIが答えた質問・次に聞かれた質問・関心（分類ごと）・評価（👍👎）とご意見・記録）。")
     c2.download_button("レポートを保存", report, use_container_width=True,
                        file_name=f"利用状況レポート_{PERIODS[period]}_{date.today():%Y%m%d}.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -354,8 +371,54 @@ def _top(ctx, rows, items_by_id):
                     f'style="width:{n / most * 100:.0f}%"></span></div>',
                     unsafe_allow_html=True)
                 b.markdown(f'<div class="ui-tcell">{n} 回</div>', unsafe_allow_html=True)
-                if fid in items_by_id:
+                if fid in items_by_id and not getattr(ctx, "public", False):
                     c.page_link(ctx.add_page, label="開く", query_params={"id": fid})
+    st.write("")
+
+
+def _next(ctx, rows, items_by_id):
+    """次の質問の傾向。同じ方の利用の中で、ある質問の次に何が聞かれやすいか。
+
+    先回りの案内（回答のあとに「次によく聞かれる質問」を出す）の材料にする。
+    利用の番号は 2026-12 から付け始めたので、それより前の記録は入らない。
+    """
+    public = getattr(ctx, "public", False)
+    res = L.next_questions(rows, hide_text=public)
+    label = lambda k: exports.key_name(k, lambda fid: _label(items_by_id, fid, 30))
+    with ui.card("stats-next"):
+        st.markdown("#### 次に聞かれやすい質問")
+        if not res["n_sessions"]:
+            st.markdown(ui.box("まだ数えられる記録がありません",
+                               "同じ方の続けての質問をつなげるための「利用の番号」は、"
+                               "2026年12月から記録し始めました。記録がたまると、ここに出ます。", "info"),
+                        unsafe_allow_html=True)
+            return
+        st.caption(f"同じ方が続けて聞いた質問（{L.NEXT_GAP_MINUTES}分以内）を数えています。"
+                   "回答のあとに「次によく聞かれる質問」を案内したり、回答の中で先に触れておいたりする材料になります。"
+                   "数が少ないうちは偶然の影響が大きいので、目安として見てください。")
+        ui.tiles([
+            ("利用の数", f"{res['n_sessions']} 回", "質問のあった利用（番号の付いた分）"),
+            ("1回の利用での質問", f"{res['n_questions'] / res['n_sessions']:.1f} 問", "平均"),
+            ("2問以上聞いた利用", f"{res['n_multi'] / res['n_sessions']:.0%}", f"{res['n_multi']} 回"),
+            ("同じ質問の聞き直し", f"{sum(res['repeats'].values())} 回", "答えが伝わらなかった目安"),
+        ])
+        st.write("")
+        frame = exports.next_frame(rows, lambda fid: _label(items_by_id, fid, 22), hide_text=public)
+        if len(frame):
+            st.dataframe(frame.drop(columns=["管理用の名前"]), hide_index=True, use_container_width=True)
+        else:
+            st.markdown(ui.box("続けて2問以上聞いた利用は、まだありません", "", "info"), unsafe_allow_html=True)
+        c1, c2 = st.columns(2)
+        with c1:
+            with st.expander("最初に聞かれやすい質問"):
+                for k, n in res["first"].most_common(10):
+                    st.markdown(f"- {escape(label(k))}　（{n} 回）")
+        with c2:
+            with st.expander("続けて聞き直された質問"):
+                if not res["repeats"]:
+                    st.caption("ありません")
+                for k, n in res["repeats"].most_common(10):
+                    st.markdown(f"- {escape(label(k))}　（{n} 回）")
     st.write("")
 
 
@@ -641,3 +704,23 @@ def _housekeeping(ctx, all_rows):
                 st.error(str(e))
                 return
             st.rerun()
+
+
+# ---------------------------------------------------------------- 閲覧だけのときの書き出し
+def _public_data(ctx, rows, days, period, items_by_id):
+    """集計した数だけを Excel・CSV で取り出す（観光客の言葉・ご意見の文は入れない）。"""
+    fb = L.within(load_rows(ctx.log_url, ctx.log_token, kind="feedback"), days)
+    label_of = lambda fid: _label(items_by_id, fid, 60)
+    interest = page_interest.interest_frame(page_interest.topic_rows(
+        rows, items_by_id, st.session_state.get("interest_topics") or {}))
+    sheets = exports.public_sheets(rows, fb, label_of, PERIODS[period], interest)
+    stamp = f"{PERIODS[period]}_{date.today():%Y%m%d}"
+    c1, c2, c3 = st.columns([3.2, 1.3, 1.3], vertical_alignment="center")
+    c1.caption("選んでいる期間の集計を保存できます（日ごと・案内所ごと・言語ごと・よく聞かれた質問・"
+               "次に聞かれた質問・関心・評価）。観光客が話した言葉やご意見の文は入っていません。")
+    c2.download_button("Excel で保存", exports.to_excel(sheets), use_container_width=True,
+                       file_name=f"利用状況の集計_{stamp}.xlsx", key="pub_xlsx",
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    pick = sheets["日ごと"]
+    c3.download_button("日ごとの数（CSV）", exports.to_csv(pick), use_container_width=True,
+                       file_name=f"利用状況_日ごと_{stamp}.csv", mime="text/csv", key="pub_csv")
