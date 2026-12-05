@@ -31,11 +31,11 @@ export class TextFitter {
     this.question = stage.querySelector('.question-bubble');
     this._queued = false;
 
-    // 画面の大きさ・写真・評価欄が変わると、吹き出しに使える高さが変わる。
+    // 画面の大きさ（評価欄が開いて会話領域が縮むときも含む）・写真が変わると、吹き出しに使える高さが変わる。
     // 文字の大きさで大きさが変わるもの（吹き出しそのもの）は見ない（測り直しが止まらなくなるため）。
     const ro = new ResizeObserver(() => this.schedule());
     ro.observe(stage);
-    for (const sel of ['.answer-media', '#feedback']) {
+    for (const sel of ['.answer-media']) {
       const e = document.querySelector(sel);
       if (e) ro.observe(e);
     }

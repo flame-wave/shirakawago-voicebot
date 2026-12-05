@@ -11,12 +11,14 @@
 //   ご意見の欄 → ［🎤 話して入力］［⌨ 書いて入力］［閉じる］（200字まで）
 //
 // 押さなくても次の質問はできる。次の質問を始めると欄は閉じる（close）。
+// 欄は言語の列と入れ替えて画面の下に出す（以前の〇△×と同じ場所）。出ている間は言語を選べないので、
+// 「役に立ちましたか？」にも「閉じる」を付ける。
 // 記録は欄が閉じたときに1件にまとめて送る（取り消したら「評価なし」）。
 // 「記録せずに使う」を選んだ方には出さない（app.js が判断する）。
 //
 // 【押し間違いを防ぐ】
-// 欄は吹き出しのすぐ下に置き、話すボタン・言語ボタンから離す。
 // 👍と👎の間は広く空け、押した直後は取り消せるようにする。
+// （吹き出しのすぐ下に出していた時期もあったが、回答や写真に重なって邪魔だったため下へ戻した）
 
 import { uiString } from './app-language.js';
 
@@ -221,7 +223,8 @@ export class FeedbackView {
     this.root.dataset.state = this.state;
 
     if (this.state === 'ask') {
-      this.root.append(el('p', 'fb-q', t('fbQuestion')));
+      this.root.append(el('p', 'fb-q', t('fbQuestion')),
+                       button('fb-skip', t('close'), () => this.close()));
       const row = el('div', 'fb-votes');
       row.append(
         button('fb-vote fb-good', `👍 ${t('fbYes')}`, () => this._rate('good')),

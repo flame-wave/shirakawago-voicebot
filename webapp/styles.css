@@ -338,8 +338,10 @@ body {
 .typed       { order: var(--order-typed); }
 .talk-button { order: var(--order-talk); }
 .languages   { order: var(--order-languages); }
-/* アンケートは言語の列と同じ場所に出す（出ている間、言語の列は隠す）。
-   言語の列を「出さない」にした画面では、いちばん下に出る。 */
+/* 評価欄は言語の列と同じ場所に出す（出ている間、言語の列は隠す）。
+   言語の列を「出さない」にした画面でも、言語の列があった場所に出る。 */
+.feedback    { order: var(--order-languages, 99); }
+.screen:has(> .feedback:not([hidden])) > .languages { display: none; }
 
 /* 画面のいちばん下の行。左に「ご意見」ボタン、右にクレジット（js/app.js の renderCredit） */
 .footer-row {
@@ -700,19 +702,35 @@ body {
   color: var(--sub);
 }
 
-/* 回答ごとの評価（js/feedback.js）。吹き出しのすぐ下、右端をそろえる */
+/* 回答ごとの評価（js/feedback.js）。言語の列の場所に、横いっぱいで出す */
 .feedback {
   flex: none;
-  align-self: flex-end;
-  max-width: calc(100% - var(--tail));
-  margin: 10px var(--tail) 0 0;
-  padding: 10px 14px;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: rgba(255, 255, 255, .96);
+  margin-top: 12px;
+  min-height: var(--h-languages);
+  padding: 8px 14px 10px;
+  border: 1.5px solid var(--green);
+  border-radius: 12px;
+  background: #fff;
   color: var(--ink);
-  font-size: clamp(13px, calc(var(--font) * 0.6), 22px);
+  font-size: clamp(14px, 2vmin, 24px);
   line-height: 1.5;
+}
+/* 「役に立ちましたか？」は、左に問い・右に「閉じる」、下に👍👎 */
+.feedback[data-state="ask"] {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 6px 10px;
+}
+.feedback[data-state="ask"] .fb-q { margin: 0; }
+.feedback[data-state="ask"] .fb-votes { grid-column: 1 / -1; }
+.fb-skip {
+  padding: 4px 2px;
+  border: 0;
+  background: none;
+  color: var(--sub);
+  font-size: .85em !important;
+  text-decoration: underline;
 }
 .feedback[hidden] { display: none; }
 .feedback p { margin: 0 0 6px; }
@@ -727,12 +745,12 @@ body {
 /* 👍と👎。指で押しやすい大きさにし、間を広く空ける（押し間違いを防ぐ） */
 .fb-votes {
   display: flex;
-  justify-content: flex-end;
   gap: clamp(28px, 5vw, 56px);
 }
 .fb-vote {
-  min-width: clamp(96px, 14vw, 150px);
-  min-height: 48px;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: clamp(44px, 5.2vmin, 68px);
   padding: 0 18px;
   border: 1.5px solid var(--border);
   border-radius: 24px;
@@ -763,12 +781,6 @@ body {
   gap: 8px 10px;
   margin: 4px 0 8px;
 }
-/* 評価欄を開いている間は、吹き出しの方を縮める（評価欄が切れないように。回答は吹き出しの中で流せる）。
-   ただ「役に立ちましたか？」の小さい欄のときは、回答を最低2行は残す（回答を読みながら答えるため） */
-.answer:has(.feedback:not([hidden])) .bubble { min-height: 0; }
-.answer:has(.feedback[data-state="ask"]:not([hidden])) .bubble {
-  min-height: calc(min(var(--font) * 1.6 * 2, 20cqh) + var(--pad) * 2);
-}
 .fb-reason, .fb-mode, .fb-send, .fb-close {
   min-height: 44px;
   padding: 0 12px;
@@ -788,9 +800,6 @@ body {
   .feedback p { margin-bottom: 4px; }
   .fb-reason, .fb-mode, .fb-send, .fb-close { min-height: 40px; padding: 0 8px; font-size: 12.5px; }
   .fb-reasons { gap: 6px; }
-  /* 理由やご意見の欄を開いている間は、回答の吹き出しを隠して欄を広く使う（回答は読み終えたあと） */
-  .answer:has(.feedback:not([hidden]):not([data-state="ask"])) .bubble { display: none; }
-  .feedback:not([data-state="ask"]) { align-self: stretch; max-width: none; }
   .fb-sent { white-space: nowrap; gap: 8px; }
 }
 .fb-text {
@@ -844,14 +853,7 @@ body {
     - var(--talk-drop) - var(--media-h) - 12px);
 }
 
-/* 評価欄（js/feedback.js）。「役に立ちましたか？」の小さい欄は、写真やQRより手前に出して必ず押せるようにする。
-   理由やご意見の欄を開いている間は、写真やQRを隠して吹き出しまわりを元の高さに戻す
-   （欄が写真の上にはみ出して押せなくなるため。写真はもう見たあと）。 */
 .talk { z-index: 3; }
-.stage:has(.feedback:not([hidden]):not([data-state="ask"])) .answer-media { display: none; }
-.stage:has(.feedback:not([hidden]):not([data-state="ask"])) .talk {
-  max-height: calc(100% - var(--gutter) * 2 - var(--q-space) - var(--talk-drop));
-}
 
 .answer-photo {
   flex: 1 1 auto;
